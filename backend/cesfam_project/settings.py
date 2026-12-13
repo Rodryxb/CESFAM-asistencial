@@ -14,6 +14,12 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / ".env")
+except ImportError:
+    pass
+
 SECRET_KEY = os.environ.get(
     "SECRET_KEY",
     "django-insecure-cesfam-minsal-alcoa-plus-sha256-aes256-aps-chile-2026",
@@ -31,6 +37,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # CORS
+    "corsheaders",
     # API RESTful
     "rest_framework",
     # Núcleo Arquitectónico Farmacia Asistencial CESFAM
@@ -49,6 +57,7 @@ except ImportError:
         SILENCED_SYSTEM_CHECKS.append("postgres.E005")
 
 MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -103,6 +112,10 @@ else:
         }
     }
 
+# Configuración CORS
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_CREDENTIALS = True
+
 # Modelo de Usuario Institucional RBAC (Administrador, Q.F., Técnico en Farmacia, Personal Clínico)
 AUTH_USER_MODEL = "core.Usuario"
 
@@ -122,6 +135,7 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+TEST_RUNNER = "core.test_cesfam_core.CesfamCleanTestRunner"
 
 # Configuración Django REST Framework con Autenticación JWT + MFA y Sesiones
 REST_FRAMEWORK = {

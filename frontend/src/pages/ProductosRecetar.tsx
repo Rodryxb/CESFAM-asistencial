@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Boxes,
   CalendarClock,
@@ -21,13 +21,17 @@ import {
   actualizarMedicamentoCRUD,
   agregarMedicamentoARecetaDemo,
   ajustarStockMedicamentoCRUD,
+  consumirFiltroNavegacion,
   crearMedicamentoCRUD,
   eliminarMedicamentoCRUD,
+  FiltroNavegacionGlobal,
   menorDiasMed,
   NuevoMedicamentoInput,
   semaforoDeDias,
   stockBodegaMed,
+  stockTotalHabilMed,
   stockTotalMed,
+  stockVitrinaHabilMed,
   stockVitrinaMed,
   useMedicamentos,
 } from "../data/demo";
@@ -62,6 +66,21 @@ export const ProductosRecetar: React.FC<Props> = ({ rol, avisar }) => {
   const [mostrarFormulario, setMostrarFormulario] = useState(false);
   const [editandoId, setEditandoId] = useState<number | null>(null);
   const [form, setForm] = useState<NuevoMedicamentoInput>(FORM_VACIO);
+
+  useEffect(() => {
+    const fInicial = consumirFiltroNavegacion("productos");
+    if (fInicial?.query) setBusqueda(fInicial.query);
+
+    const onFiltro = (e: Event) => {
+      const f = (e as CustomEvent<FiltroNavegacionGlobal>).detail;
+      if (f?.vistaDestino === "productos" && f.query) {
+        setBusqueda(f.query);
+        consumirFiltroNavegacion("productos");
+      }
+    };
+    window.addEventListener("cesfam_filtro_navegacion", onFiltro);
+    return () => window.removeEventListener("cesfam_filtro_navegacion", onFiltro);
+  }, []);
 
   const esAdmin = rol === "ADMIN";
 
@@ -150,12 +169,23 @@ export const ProductosRecetar: React.FC<Props> = ({ rol, avisar }) => {
   };
 
   const recetarAPaciente = (m: MedicamentoArsenal) => {
+    const totalHabil = stockTotalHabilMed(m);
+    const vitHabil = stockVitrinaHabilMed(m);
+    if (totalHabil <= 0) {
+      avisar(
+        `⛔ No es posible cargar "${m.nombre_generico} ${m.concentracion}" a entrega: producto agotado sin stock vigente disponible (0 u.).`
+      );
+      return;
+    }
+    const cantCargar = Math.min(30, vitHabil > 0 ? vitHabil : totalHabil);
     agregarMedicamentoARecetaDemo(
       m.id,
-      30,
+      cantCargar,
       `1 ${m.forma_farmaceutica.toLowerCase()} de ${m.concentracion} cada 12 o 24 hrs según protocolo APS`
     );
-    avisar(`"${m.nombre_generico} ${m.concentracion}" agregado a la receta activa de María González (12345678-5).`);
+    avisar(
+      `"${m.nombre_generico} ${m.concentracion}" (${cantCargar} u.) agregado a la receta activa de María González (12345678-5).`
+    );
   };
 
   return (
@@ -217,26 +247,26 @@ export const ProductosRecetar: React.FC<Props> = ({ rol, avisar }) => {
         </div>
 
         {/* Guía Rápida de Operación para el Personal Asistencial */}
-        <div className="grid gap-2 rounded-xl border border-[#F5C2C6] bg-[#FCF0F1] p-3 text-xs sm:grid-cols-3">
-          <div className="flex items-start gap-2">
-            <Store className="mt-0.5 shrink-0 text-[#C4121A]" size={16} aria-hidden />
+        <div className="grid gap-3 rounded-xl border border-[#F5C2C6] bg-[#FCF0F1] p-4 text-sm sm:grid-cols-3">
+          <div className="flex items-start gap-2.5">
+            <Store className="mt-0.5 shrink-0 text-[#C4121A]" size={18} aria-hidden />
             <div>
               <strong className="text-[#9E0E15]">¿Qué es Vitrina?</strong>
-              <p className="text-slate-600">Stock físico en mesones de farmacia para entrega inmediata en ventanilla.</p>
+              <p className="text-slate-700 leading-snug">Stock físico en mesones de farmacia para entrega inmediata en ventanilla.</p>
             </div>
           </div>
-          <div className="flex items-start gap-2">
-            <Boxes className="mt-0.5 shrink-0 text-[#C4121A]" size={16} aria-hidden />
+          <div className="flex items-start gap-2.5">
+            <Boxes className="mt-0.5 shrink-0 text-[#C4121A]" size={18} aria-hidden />
             <div>
               <strong className="text-[#9E0E15]">¿Qué es Bodega?</strong>
-              <p className="text-slate-600">Almacén central del CESFAM. Desde aquí se reponen vitrinas y carros clínicos.</p>
+              <p className="text-slate-700 leading-snug">Almacén central del CESFAM. Desde aquí se reponen vitrinas y carros clínicos.</p>
             </div>
           </div>
-          <div className="flex items-start gap-2">
-            <FilePlus2 className="mt-0.5 shrink-0 text-emerald-700" size={16} aria-hidden />
+          <div className="flex items-start gap-2.5">
+            <FilePlus2 className="mt-0.5 shrink-0 text-emerald-700" size={18} aria-hidden />
             <div>
               <strong className="text-emerald-900">¿Qué hace "Recetar"?</strong>
-              <p className="text-slate-600">Añade 30 unidades a la receta de la paciente en curso para retiro en farmacia.</p>
+              <p className="text-slate-700 leading-snug">Añade 30 unidades a la receta de la paciente en curso para retiro en farmacia.</p>
             </div>
           </div>
         </div>
@@ -483,13 +513,13 @@ export const ProductosRecetar: React.FC<Props> = ({ rol, avisar }) => {
                       </span>
                     </h2>
 
-                    <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-600">
-                      <span className="flex items-center gap-1">
-                        <Pill size={14} className="text-[#C4121A]" aria-hidden />
-                        Forma: <strong className="text-slate-800">{m.forma_farmaceutica}</strong>
+                    <div className="flex flex-wrap items-center gap-3 text-sm font-semibold text-slate-700">
+                      <span className="flex items-center gap-1.5">
+                        <Pill size={16} className="text-[#C4121A]" aria-hidden />
+                        Forma: <strong className="text-slate-900">{m.forma_farmaceutica}</strong>
                       </span>
-                      <span className="flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-amber-900">
-                        <CalendarClock size={14} aria-hidden />
+                      <span className="flex items-center gap-1.5 rounded bg-amber-50 px-2 py-0.5 text-amber-950 font-bold">
+                        <CalendarClock size={16} aria-hidden />
                         Lote FEFO: <strong className="font-mono">{lotePrincipal}</strong> (vence en {dias} días)
                       </span>
                     </div>
@@ -501,12 +531,12 @@ export const ProductosRecetar: React.FC<Props> = ({ rol, avisar }) => {
                 </div>
 
                 {/* Bloque Clínico: ¿Para qué sirve y cuándo se receta este fármaco en CESFAM? */}
-                <div className="rounded-xl border border-[#FCE1E3] bg-gradient-to-br from-[#FCF0F1] to-slate-50/60 p-3">
-                  <div className="mb-1 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#9E0E15]">
-                    <Stethoscope size={15} aria-hidden />
+                <div className="rounded-xl border border-[#FCE1E3] bg-gradient-to-br from-[#FCF0F1] to-slate-50/60 p-3.5">
+                  <div className="mb-1 flex items-center gap-1.5 text-sm font-black uppercase tracking-wide text-[#9E0E15]">
+                    <Stethoscope size={16} aria-hidden />
                     <span>Indicación Asistencial y Uso Clínico:</span>
                   </div>
-                  <p className="text-xs leading-relaxed text-slate-700">
+                  <p className="text-sm leading-relaxed text-slate-800 font-medium">
                     {m.descripcion || "Medicamento del arsenal farmacológico de atención primaria de salud (APS)."}
                   </p>
 
@@ -630,14 +660,19 @@ export const ProductosRecetar: React.FC<Props> = ({ rol, avisar }) => {
                 <div className="space-y-1.5 pt-1">
                   <button
                     type="button"
+                    disabled={stockTotalHabilMed(m) <= 0}
                     onClick={() => recetarAPaciente(m)}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#C4121A] !py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#9E0E15] hover:shadow"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#C4121A] !py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#9E0E15] hover:shadow disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none"
                   >
                     <FilePlus2 size={18} aria-hidden />
-                    Recetar y Cargar a Entrega de Paciente
+                    {stockTotalHabilMed(m) <= 0
+                      ? "Sin Stock Disponible (Agotado)"
+                      : "Recetar y Cargar a Entrega de Paciente"}
                   </button>
                   <p className="text-center text-[11px] text-slate-500">
-                    Carga 30 unidades a la receta activa para retiro de la paciente en ventanilla de farmacia.
+                    {stockTotalHabilMed(m) <= 0
+                      ? "Producto sin existencias vigentes en el CESFAM: no puede cargarse para entrega."
+                      : "Carga unidades disponibles a la receta activa para retiro de la paciente en ventanilla."}
                   </p>
 
                   {esAdmin && (

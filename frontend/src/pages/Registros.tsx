@@ -1,10 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  ArrowRightLeft,
   CalendarClock,
   CheckCircle2,
   ClipboardList,
   Eye,
   FileCheck2,
+  FileSpreadsheet,
+  FileText,
   Filter,
   Lock,
   PackageCheck,
@@ -17,17 +20,89 @@ import {
   XCircle,
 } from "lucide-react";
 import { HelpBanner, PageTitle } from "../components/ui";
-import { RegistroDispensacion, useMedicamentos } from "../data/demo";
+import { enDias, RegistroDispensacion, useMedicamentos } from "../data/demo";
+import {
+  descargarReporteOficialBackend,
+  obtenerMovimientosInventarioAPI,
+} from "../services/cesfamApi";
+import { MovimientoInventarioDTO } from "../types/cesfam";
 
 export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar }) => {
-  const { dispensaciones, pedidosCarro, branding } = useMedicamentos();
+  const { dispensaciones, pedidosCarro, libroControlados, branding } = useMedicamentos();
 
-  const [vistaActiva, setVistaActiva] = useState<"recetas" | "carros">("recetas");
+  const [vistaActiva, setVistaActiva] = useState<
+    "recetas" | "carros" | "controlados" | "kardex"
+  >("recetas");
+  const [movimientosKardex, setMovimientosKardex] = useState<MovimientoInventarioDTO[]>([
+    {
+      id: 1,
+      tipo_movimiento: "INGRESO_CENABAST",
+      medicamento: 1,
+      medicamento_nombre: "Metformina Clorhidrato",
+      medicamento_concentracion: "850 mg",
+      lote: 11,
+      numero_lote: "MET-2401",
+      cantidad: 380,
+      ubicacion_origen: "CENABAST",
+      ubicacion_destino: "BODEGA_VITRINA",
+      stock_bodega_resultante: 300,
+      stock_vitrina_resultante: 80,
+      usuario_responsable: 2,
+      usuario_responsable_nombre: "Q.F. Nataly Caamaño Vega",
+      referencia_operacion: "GD-CEN-202611",
+      fecha_movimiento: `${enDias(-2)}T09:15:00`,
+    },
+    {
+      id: 2,
+      tipo_movimiento: "TRASPASO_BODEGA_VITRINA",
+      medicamento: 2,
+      medicamento_nombre: "Losartán Potásico",
+      medicamento_concentracion: "50 mg",
+      lote: 21,
+      numero_lote: "LOS-2402",
+      cantidad: 60,
+      ubicacion_origen: "BODEGA",
+      ubicacion_destino: "VITRINA",
+      stock_bodega_resultante: 500,
+      stock_vitrina_resultante: 100,
+      usuario_responsable: 3,
+      usuario_responsable_nombre: "Camila Fuentes Rojas (TENS)",
+      referencia_operacion: "TRASPASO-FEFO-UI",
+      fecha_movimiento: `${enDias(-1)}T11:40:00`,
+    },
+  ]);
+  const [busquedaKardex, setBusquedaKardex] = useState("");
+  const [filtroTipoKardex, setFiltroTipoKardex] = useState("TODOS");
+
+  useEffect(() => {
+    obtenerMovimientosInventarioAPI()
+      .then((lista) => {
+        if (Array.isArray(lista) && lista.length > 0) setMovimientosKardex(lista);
+      })
+      .catch(() => undefined);
+  }, [dispensaciones.length]);
+
+  const kardexFiltrado = useMemo(() => {
+    const q = busquedaKardex.trim().toLowerCase();
+    return movimientosKardex.filter((m) => {
+      if (filtroTipoKardex !== "TODOS" && m.tipo_movimiento !== filtroTipoKardex) return false;
+      if (!q) return true;
+      return (
+        m.medicamento_nombre.toLowerCase().includes(q) ||
+        m.numero_lote.toLowerCase().includes(q) ||
+        m.referencia_operacion.toLowerCase().includes(q) ||
+        (m.usuario_responsable_nombre || "").toLowerCase().includes(q)
+      );
+    });
+  }, [movimientosKardex, busquedaKardex, filtroTipoKardex]);
 
   // Filtros para Historial de Recetas
   const [busquedaRecetas, setBusquedaRecetas] = useState("");
   const [filtroPrograma, setFiltroPrograma] = useState("TODOS");
   const [comprobanteSeleccionado, setComprobanteSeleccionado] = useState<RegistroDispensacion | null>(null);
+
+  // Filtro limpio para Libro Digital de Controlados (ISP)
+  const [busquedaControlados, setBusquedaControlados] = useState("");
 
   // Filtros para Historial de Carros
   const [busquedaCarros, setBusquedaCarros] = useState("");
@@ -88,6 +163,21 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
   const carrosAprobados = pedidosCarro.filter((p) => p.estado === "Aceptado").length;
   const carrosRechazados = pedidosCarro.filter((p) => p.estado === "Cancelado").length;
   const carrosEnTransito = pedidosCarro.filter((p) => p.estado === "En camino").length;
+
+  // Filtrado de Libro de Controlados ISP
+  const controladosFiltrados = useMemo(() => {
+    const q = busquedaControlados.trim().toLowerCase();
+    if (!q) return libroControlados;
+    return libroControlados.filter(
+      (c) =>
+        c.folioRecetaRetenida.toLowerCase().includes(q) ||
+        c.medicamento.toLowerCase().includes(q) ||
+        c.lote.toLowerCase().includes(q) ||
+        c.paciente.toLowerCase().includes(q) ||
+        c.pacienteRut.toLowerCase().includes(q) ||
+        c.qfAutoriza.toLowerCase().includes(q)
+    );
+  }, [libroControlados, busquedaControlados]);
 
   const imprimirComprobante = () => {
     avisar("Imprimiendo comprobante oficial...");
@@ -150,6 +240,46 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
             }`}
           >
             {pedidosCarro.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setVistaActiva("controlados")}
+          className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-black transition ${
+            vistaActiva === "controlados"
+              ? "bg-[#C4121A] text-white shadow-sm"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <Lock size={18} aria-hidden />
+          <span>Libro de Controlados (ISP)</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
+              vistaActiva === "controlados" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
+            }`}
+          >
+            {libroControlados.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setVistaActiva("kardex")}
+          className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-black transition ${
+            vistaActiva === "kardex"
+              ? "bg-[#C4121A] text-white shadow-sm"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <ArrowRightLeft size={18} aria-hidden />
+          <span>Kardex Movimientos Inventario (RF-17)</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
+              vistaActiva === "kardex" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
+            }`}
+          >
+            {movimientosKardex.length}
           </span>
         </button>
       </div>
@@ -260,9 +390,36 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
                         <p className="text-xs text-slate-600">
                           RUT: <strong>{r.pacienteRut}</strong> · {r.pacienteEdad} años
                         </p>
-                        <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
-                          {r.pacienteTramo}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
+                            {r.pacienteTramo}
+                          </span>
+                          {r.quienRetira === "TERCERO_AUTORIZADO" ? (
+                            <span
+                              className="inline-block rounded-md bg-indigo-100 px-2 py-0.5 text-[10px] font-extrabold text-indigo-900 border border-indigo-200"
+                              title={`Retira: ${r.terceroNombre} (${r.terceroRut}) - Vínculo: ${r.terceroParentesco} - Doc: ${r.terceroDocumento}`}
+                            >
+                              👤 Tercero: {r.terceroNombre} ({r.terceroParentesco})
+                            </span>
+                          ) : (
+                            <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              Retira Titular
+                            </span>
+                          )}
+                          {(r.autorizacionExcepcionalQF || r.estadoCuota === "SOBREDISPENSACION_AUTORIZADA_QF") && (
+                            <span className="inline-block rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-900 border border-amber-300">
+                              Visación QF
+                            </span>
+                          )}
+                          {r.folioRetencionISP && (
+                            <span
+                              className="inline-block rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-extrabold text-purple-900 border border-purple-300"
+                              title={`Receta Retenida ISP · Folio: ${r.folioRetencionISP}${r.validadoPorQF ? ` · Validado por: ${r.validadoPorQF}` : ""}`}
+                            >
+                              Control ISP ({r.folioRetencionISP})
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-4 py-3.5">
@@ -532,6 +689,196 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
         </div>
       )}
 
+      {/* ================= VISTA 3: LIBRO DIGITAL DE CONTROLADOS / RECETAS RETENIDAS (ISP) ================= */}
+      {vistaActiva === "controlados" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div>
+              <h2 className="text-base font-black text-[#1C0D0F]">
+                Libro Digital de Controlados y Recetas Retenidas (ISP)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Registro normativo despejado de psicotrópicos y estupefacientes autorizados por Químico Farmacéutico
+              </p>
+            </div>
+
+            <div className="flex flex-1 items-stretch min-w-[260px] max-w-md">
+              <input
+                type="search"
+                value={busquedaControlados}
+                onChange={(e) => setBusquedaControlados(e.target.value)}
+                placeholder="Buscar por folio retenido, fármaco, lote, paciente o Q.F..."
+                className="w-full rounded-l-xl border border-r-0 border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-800 focus:border-[#C4121A] focus:outline-none"
+              />
+              <span className="flex items-center justify-center rounded-r-xl bg-[#C4121A] px-3.5 text-white">
+                <Search size={16} aria-hidden />
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-[#FAF1F2] text-xs font-extrabold uppercase tracking-wide text-[#1C0D0F]">
+                  <th className="px-4 py-3.5">Fecha</th>
+                  <th className="px-4 py-3.5">Folio Receta Retenida</th>
+                  <th className="px-4 py-3.5">Medicamento Controlado</th>
+                  <th className="px-4 py-3.5">Lote</th>
+                  <th className="px-4 py-3.5">Paciente (RUT)</th>
+                  <th className="px-4 py-3.5">Químico Farmacéutico que autorizó</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {controladosFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
+                      No se encontraron asientos en el Libro de Controlados para esta búsqueda.
+                    </td>
+                  </tr>
+                ) : (
+                  controladosFiltrados.map((item, idx) => (
+                    <tr key={`${item.folioRecetaRetenida}-${idx}`} className="hover:bg-slate-50/80">
+                      <td className="px-4 py-3.5 font-mono text-xs font-bold text-slate-700 whitespace-nowrap">
+                        {item.fecha}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5C2C6] bg-[#FDF2F2] px-2.5 py-1 font-mono text-xs font-black text-[#9E0E15]">
+                          {item.folioRecetaRetenida}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-extrabold text-[#1C0D0F]">{item.medicamento}</p>
+                        <p className="text-xs text-slate-500">
+                          {item.tipo} · {item.cantidad} u. entregadas
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs font-bold text-slate-800 whitespace-nowrap">
+                        {item.lote}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-bold text-slate-900">{item.paciente}</p>
+                        <p className="font-mono text-xs text-slate-600">RUT: {item.pacienteRut}</p>
+                      </td>
+                      <td className="px-4 py-3.5 font-semibold text-slate-800">
+                        {item.qfAutoriza}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ================= VISTA 4: KARDEX HISTÓRICO DE MOVIMIENTOS DE INVENTARIO (RF-17) ================= */}
+      {vistaActiva === "kardex" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-1 flex-wrap items-center gap-2.5">
+              <input
+                type="search"
+                value={busquedaKardex}
+                onChange={(e) => setBusquedaKardex(e.target.value)}
+                placeholder="Buscar por medicamento, lote, referencia o funcionario..."
+                className="min-w-[240px] flex-1 max-w-md rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-800 focus:border-[#C4121A] focus:outline-none"
+              />
+              <select
+                value={filtroTipoKardex}
+                onChange={(e) => setFiltroTipoKardex(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-extrabold text-slate-800"
+              >
+                <option value="TODOS">Todos los tipos de movimiento</option>
+                <option value="INGRESO_CENABAST">Recepciones CENABAST</option>
+                <option value="TRASPASO_BODEGA_VITRINA">Traspasos Bodega → Vitrina</option>
+                <option value="DISPENSACION_PACIENTE">Dispensaciones a Paciente</option>
+                <option value="REPOSICION_CARRO">Reposiciones de Carros</option>
+                <option value="BAJA_O_DEVOLUCION">Bajas Sanitarias / Devoluciones</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  descargarReporteOficialBackend("pdf", "movimientos_kardex")
+                    .then(() => avisar("✓ Kardex PDF oficial descargado."))
+                    .catch((e) => avisar(e.message))
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#C4121A] px-3.5 py-2 text-xs font-black text-white hover:bg-[#9E0E15]"
+              >
+                <FileText size={14} />
+                <span>PDF Kardex</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  descargarReporteOficialBackend("xlsx", "movimientos_kardex")
+                    .then(() => avisar("✓ Kardex Excel (.xlsx) descargado."))
+                    .catch((e) => avisar(e.message))
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-black text-white hover:bg-emerald-800"
+              >
+                <FileSpreadsheet size={14} />
+                <span>Excel (.xlsx)</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-[#FAF1F2] text-xs font-extrabold uppercase text-[#1C0D0F]">
+                  <th className="px-4 py-3">Fecha y Hora</th>
+                  <th className="px-4 py-3">Tipo Movimiento</th>
+                  <th className="px-4 py-3">Medicamento / Lote</th>
+                  <th className="px-4 py-3 text-center">Unidades</th>
+                  <th className="px-4 py-3">Origen → Destino</th>
+                  <th className="px-4 py-3 text-center">Saldos Resultantes</th>
+                  <th className="px-4 py-3">Funcionario / Ref.</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {kardexFiltrado.map((m) => (
+                  <tr key={m.id} className="hover:bg-slate-50/80">
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700 whitespace-nowrap">
+                      {String(m.fecha_movimiento).slice(0, 16).replace("T", " ")}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-black text-slate-800">
+                        {m.tipo_movimiento}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="font-bold text-slate-900">
+                        {m.medicamento_nombre} {m.medicamento_concentracion || ""}
+                      </p>
+                      <p className="font-mono text-xs text-slate-500">Lote: {m.numero_lote}</p>
+                    </td>
+                    <td className="px-4 py-3 text-center font-mono font-black text-[#C4121A]">
+                      {m.cantidad} u.
+                    </td>
+                    <td className="px-4 py-3 text-xs font-semibold text-slate-700">
+                      {m.ubicacion_origen} → {m.ubicacion_destino}
+                    </td>
+                    <td className="px-4 py-3 text-center text-xs font-mono">
+                      Bod: <strong>{m.stock_bodega_resultante}</strong> | Vit:{" "}
+                      <strong>{m.stock_vitrina_resultante}</strong>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <p className="font-bold text-slate-800">
+                        {m.usuario_responsable_nombre || `Funcionario #${m.usuario_responsable}`}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">{m.referencia_operacion}</p>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* ================= MODAL DE PREVISUALIZACIÓN DE COMPROBANTE OFICIAL ================= */}
       {comprobanteSeleccionado && (
         <div
@@ -582,11 +929,11 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
                 </div>
               </div>
 
-              {/* Datos del Paciente */}
+              {/* Datos del Paciente y Retiro */}
               <div className="my-3 grid grid-cols-2 gap-3 rounded border border-slate-300 bg-slate-50/70 p-2.5 text-xs">
                 <div className="space-y-0.5">
                   <p>
-                    <strong className="text-slate-900">Paciente:</strong> {comprobanteSeleccionado.pacienteNombre}
+                    <strong className="text-slate-900">Paciente Titular:</strong> {comprobanteSeleccionado.pacienteNombre}
                   </p>
                   <p>
                     <strong className="text-slate-900">RUT:</strong> {comprobanteSeleccionado.pacienteRut} &nbsp;|&nbsp;{" "}
@@ -598,6 +945,13 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
                   <p>
                     <strong className="text-slate-900">Programa:</strong> {comprobanteSeleccionado.programa}
                   </p>
+                  {comprobanteSeleccionado.quienRetira === "TERCERO_AUTORIZADO" && (
+                    <div className="mt-1.5 rounded bg-indigo-50 p-2 border border-indigo-200 text-indigo-950">
+                      <p className="font-bold">Retiro por Tercero Autorizado (Ley N° 20.584):</p>
+                      <p>Nombre: {comprobanteSeleccionado.terceroNombre} · RUT: {comprobanteSeleccionado.terceroRut}</p>
+                      <p>Vínculo: {comprobanteSeleccionado.terceroParentesco} · Doc: {comprobanteSeleccionado.terceroDocumento}</p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-0.5">
@@ -610,6 +964,17 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
                   <p>
                     <strong className="text-slate-900">Dispensado por:</strong> {comprobanteSeleccionado.dispensadoPor}
                   </p>
+                  {(comprobanteSeleccionado.autorizacionExcepcionalQF || comprobanteSeleccionado.estadoCuota === "SOBREDISPENSACION_AUTORIZADA_QF") && (
+                    <p className="text-amber-900 font-bold bg-amber-50 p-1 rounded border border-amber-200">
+                      Visación Excepcional Q.F. aprobada para sobredispensación / retiro anticipado.
+                    </p>
+                  )}
+                  {comprobanteSeleccionado.folioRetencionISP && (
+                    <p className="text-purple-950 font-bold bg-purple-50 p-1 rounded border border-purple-200">
+                      Control ISP / Receta Retenida: Folio {comprobanteSeleccionado.folioRetencionISP}
+                      {comprobanteSeleccionado.validadoPorQF ? ` · Visado por ${comprobanteSeleccionado.validadoPorQF}` : ""}
+                    </p>
+                  )}
                   {comprobanteSeleccionado.observaciones && (
                     <p>
                       <strong className="text-slate-900">Obs:</strong> {comprobanteSeleccionado.observaciones}
@@ -653,8 +1018,21 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
                   <p className="text-[10px] text-slate-600">Dispensado Conforme APS / MINSAL</p>
                 </div>
                 <div className="border-t border-slate-800 pt-1">
-                  <p className="font-bold">Firma Paciente o Representante</p>
-                  <p className="text-[10px] text-slate-600">RUT: {comprobanteSeleccionado.pacienteRut}</p>
+                  {comprobanteSeleccionado.quienRetira === "TERCERO_AUTORIZADO" ? (
+                    <>
+                      <p className="font-bold">Firma Tercero Autorizado</p>
+                      <p className="text-[10px] text-slate-600">
+                        {comprobanteSeleccionado.terceroNombre} (RUT: {comprobanteSeleccionado.terceroRut})
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-bold">Firma Paciente Titular</p>
+                      <p className="text-[10px] text-slate-600">
+                        {comprobanteSeleccionado.pacienteNombre} (RUT: {comprobanteSeleccionado.pacienteRut})
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

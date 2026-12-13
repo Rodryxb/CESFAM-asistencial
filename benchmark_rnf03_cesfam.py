@@ -53,30 +53,51 @@ def ejecutar_operacion_concurrente(indice: int, qf_id: int, med_losartan_id: int
     qf_user = Usuario.objects.get(pk=qf_id)
     client.force_authenticate(user=qf_user)
 
-    tipo_op = indice % 5
+    tipo_op = indice % 6
     inicio = time.perf_counter()
 
     if tipo_op == 0:
-        nombre_op = "GET /api/medicamentos/ (Catálogo + Lotes FEFO)"
-        resp = client.get("/api/medicamentos/")
+        nombre_op = "GET /api/v1/medicamentos/ (Catálogo + Lotes FEFO)"
+        resp = client.get("/api/v1/medicamentos/")
         status_code = resp.status_code
     elif tipo_op == 1:
-        nombre_op = "GET /api/medicamentos/{id}/proximo-lote-fefo/ (Cálculo FEFO)"
-        resp = client.get(f"/api/medicamentos/{med_losartan_id}/proximo-lote-fefo/?cantidad=15&origen=VITRINA")
+        nombre_op = "GET /api/v1/medicamentos/{id}/proximo-lote-fefo/ (Cálculo FEFO)"
+        resp = client.get(f"/api/v1/medicamentos/{med_losartan_id}/proximo-lote-fefo/?cantidad=15&origen=VITRINA")
         status_code = resp.status_code
     elif tipo_op == 2:
-        nombre_op = "GET /api/dashboard-resumen/ (KPIs + Predicción IA 90d)"
-        resp = client.get("/api/dashboard-resumen/")
+        nombre_op = "GET /api/v1/dashboard-resumen/ (KPIs + Predicción IA 90d)"
+        resp = client.get("/api/v1/dashboard-resumen/")
         status_code = resp.status_code
     elif tipo_op == 3:
-        nombre_op = "GET /api/security/verify-audit-chain/ (Verificación SHA-256 ALCOA+)"
-        resp = client.get("/api/security/verify-audit-chain/")
+        nombre_op = "GET /api/v1/security/verify-audit-chain/ (Verificación SHA-256 ALCOA+)"
+        resp = client.get("/api/v1/security/verify-audit-chain/")
         status_code = resp.status_code
-    else:
-        nombre_op = "POST /api/lotes/traspasar-bodega-vitrina/ (Transacción Stock FEFO)"
+    elif tipo_op == 4:
+        nombre_op = "POST /api/v1/dispensaciones/registrar-entrega-asistencial/ (FEFO + DAG)"
         with _db_write_lock:
             resp = client.post(
-                "/api/lotes/traspasar-bodega-vitrina/",
+                "/api/v1/dispensaciones/registrar-entrega-asistencial/",
+                {
+                    "paciente_rut": "12.345.678-5",
+                    "paciente_nombre": "María González Pérez",
+                    "paciente_tramo": "FONASA A",
+                    "programa": "Crónicos APS",
+                    "receta_folio": f"RX-BENCH-{indice:03d}",
+                    "es_retiro_tercero": True,
+                    "tercero_nombre": "Pedro González",
+                    "tercero_rut": "11.111.111-1",
+                    "tercero_parentesco": "Hijo/a",
+                    "tercero_documento": "Poder Simple + Cédula",
+                    "items": [{"codigo_cenabast": "CEN-100412", "cantidad": 1}],
+                },
+                format="json",
+            )
+        status_code = resp.status_code
+    else:
+        nombre_op = "POST /api/v1/lotes/traspasar-bodega-vitrina/ (Transacción Stock FEFO)"
+        with _db_write_lock:
+            resp = client.post(
+                "/api/v1/lotes/traspasar-bodega-vitrina/",
                 {
                     "medicamento_id": med_losartan_id,
                     "cantidad": 1,

@@ -1,45 +1,49 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertOctagon,
   Boxes,
+  Building2,
+  Calendar,
   CalendarClock,
+  ChevronUp,
   ClipboardCheck,
   FileSpreadsheet,
   FileText,
   LayoutDashboard,
-  Siren,
+  Lightbulb,
+  TrendingDown,
+  TrendingUp,
 } from "lucide-react";
-import { HelpBanner, PageTitle, Semaforo } from "../components/ui";
+import { DispensacionesSemanaChart } from "../components/dashboard/DispensacionesSemanaChart";
+import { EstadoCarrosPanel } from "../components/dashboard/EstadoCarrosPanel";
 import {
-  menorDiasMed,
-  semaforoDeDias,
-  stockBodegaMed,
-  stockTotalMed,
-  stockVitrinaMed,
+  FiltroTablaVigilancia,
+  VigilanciaStockTable,
+} from "../components/dashboard/VigilanciaStockTable";
+import {
+  construirCarrosDashboard,
+  construirFilasVigilancia,
+  ETIQUETA_ESTADO,
+  FilaVigilancia,
+  formatearCobertura,
+  obtenerSerieDispensaciones,
+  PeriodoId,
+  PERIODOS,
+  RecintoId,
+  RECINTOS,
+  resumirDispensaciones,
+} from "../data/dashboardMock";
+import {
+  programarPrefillSolicitudStock,
   useMedicamentos,
+  Vista,
 } from "../data/demo";
-import { MedicamentoArsenal } from "../types/cesfam";
-
-/**
- * Ordena el arsenal desde el medicamento más crítico (menor stock / en alerta crítica)
- * hasta el que tiene mayor disponibilidad ("de lo más crítico a lo que más haya"),
- * desempatando por fecha de caducidad más próxima (FEFO).
- */
-const ordenarPorCriticidadYStock = (meds: MedicamentoArsenal[]): MedicamentoArsenal[] => {
-  return [...meds].sort((a, b) => {
-    const stockA = stockTotalMed(a);
-    const stockB = stockTotalMed(b);
-    const diasA = menorDiasMed(a);
-    const diasB = menorDiasMed(b);
-
-    const criticoA = stockA <= a.stock_critico_alerta || diasA <= 0 ? 0 : 1;
-    const criticoB = stockB <= b.stock_critico_alerta || diasB <= 0 ? 0 : 1;
-
-    if (criticoA !== criticoB) return criticoA - criticoB;
-    if (stockA !== stockB) return stockA - stockB;
-    return diasA - diasB;
-  });
-};
+import {
+  descargarReporteOficialBackend,
+  obtenerDashboardResumenAPI,
+  obtenerPrediccionDemanda90Dias,
+} from "../services/cesfamApi";
+import { IndicadorCategoriaDTO, PrediccionDemandaMedicamento } from "../types/cesfam";
 
 const escaparHtml = (texto: string | number): string =>
   String(texto)
@@ -48,138 +52,257 @@ const escaparHtml = (texto: string | number): string =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-export const Dashboard: React.FC<{ avisar: (m: string) => void }> = ({ avisar }) => {
-  const { meds, carros, pedidosCarro, origen } = useMedicamentos();
+interface DashboardProps {
+  avisar: (m: string) => void;
+  setVista?: (v: Vista) => void;
+}
 
-  const medsOrdenados = ordenarPorCriticidadYStock(meds);
+export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
+  const { meds, pedidosCarro, branding } = useMedicamentos();
 
-  const vencer = meds.filter(
-    (m) => semaforoDeDias(menorDiasMed(m), stockTotalMed(m), 0) === "AMARILLO"
+  // Controles de contexto en cabecera
+  const [recinto, setRecinto] = useState<RecintoId>("CENTRAL");
+  const [periodo, setPeriodo] = useState<PeriodoId>("HOY");
+  // Guía operativa colapsada por defecto para priorizar KPIs y tabla Above the Fold
+  const [guiaAbierta, setGuiaAbierta] = useState<boolean>(false);
+  const [filtroTabla, setFiltroTabla] = useState<FiltroTablaVigilancia>("PRIORITARIOS");
+  const [tipoReporteBackend, setTipoReporteBackend] = useState<string>("inventario_fefo");
+  const [indicadoresCategoriaApi, setIndicadoresCategoriaApi] = useState<IndicadorCategoriaDTO[]>([]);
+  const [prediccionesCenabast, setPrediccionesCenabast] = useState<PrediccionDemandaMedicamento[]>([]);
+
+  useEffect(() => {
+    obtenerDashboardResumenAPI()
+      .then((res) => {
+        if (res.indicadores_por_categoria?.length) {
+          setIndicadoresCategoriaApi(res.indicadores_por_categoria);
+        }
+      })
+      .catch(() => undefined);
+
+    obtenerPrediccionDemanda90Dias()
+      .then((res) => {
+        if (res.predicciones_por_medicamento?.length) {
+          setPrediccionesCenabast(res.predicciones_por_medicamento);
+        }
+      })
+      .catch(() => undefined);
+  }, [meds.length]);
+
+  const indicadoresPorCategoria = useMemo<IndicadorCategoriaDTO[]>(() => {
+    if (indicadoresCategoriaApi.length > 0) return indicadoresCategoriaApi;
+    const mapa = new Map<string, IndicadorCategoriaDTO>();
+    meds.forEach((m, idx) => {
+      const cat = m.categoria_nombre || "Arsenal APS MINSAL";
+      const bod = m.lotes.filter((l) => l.dias_para_vencer > 0).reduce((s, l) => s + l.stock_bodega, 0);
+      const vit = m.lotes.filter((l) => l.dias_para_vencer > 0).reduce((s, l) => s + l.stock_vitrina, 0);
+      const venc = m.lotes.filter((l) => l.dias_para_vencer > 0 && l.dias_para_vencer <= 90 && l.stock_total > 0).length;
+      const crit = bod + vit <= m.stock_critico_alerta ? 1 : 0;
+      const prev = mapa.get(cat);
+      if (prev) {
+        prev.total_productos += 1;
+        prev.stock_bodega += bod;
+        prev.stock_vitrina += vit;
+        prev.stock_total += bod + vit;
+        prev.lotes_por_vencer_90d += venc;
+        prev.productos_criticos += crit;
+      } else {
+        mapa.set(cat, {
+          categoria_id: idx + 1,
+          codigo: `CAT-${idx + 1}`,
+          categoria: cat,
+          total_productos: 1,
+          stock_bodega: bod,
+          stock_vitrina: vit,
+          stock_total: bod + vit,
+          lotes_por_vencer_90d: venc,
+          productos_criticos: crit,
+          unidades_dispensadas: 30 * (idx + 1),
+        });
+      }
+    });
+    return Array.from(mapa.values()).sort((a, b) => b.stock_total - a.stock_total);
+  }, [indicadoresCategoriaApi, meds]);
+
+  const cfgRecinto = RECINTOS.find((r) => r.id === recinto) ?? RECINTOS[0];
+  const cfgPeriodo = PERIODOS.find((p) => p.id === periodo) ?? PERIODOS[0];
+
+  const filas = useMemo(() => construirFilasVigilancia(meds, recinto), [meds, recinto]);
+  const carrosDashboard = useMemo(() => construirCarrosDashboard(meds, recinto), [meds, recinto]);
+
+  const seriePeriodo = useMemo(
+    () => obtenerSerieDispensaciones(recinto, periodo),
+    [recinto, periodo]
   );
-  const quiebres = meds.filter(
-    (m) =>
-      stockTotalMed(m) <= m.stock_critico_alerta ||
-      m.lotes.every((l) => l.dias_para_vencer <= 0)
+  const resumenDisp = useMemo(
+    () => resumirDispensaciones(recinto, periodo, seriePeriodo),
+    [recinto, periodo, seriePeriodo]
   );
 
-  const totalUnidadesFarmacia = meds.reduce((acc, m) => acc + stockTotalMed(m), 0);
+  // Separación estricta de estados en KPIs
+  const itemsQuiebre = useMemo(
+    () => filas.filter((f) => f.estado === "QUIEBRE" || !!f.quiebreLocal),
+    [filas]
+  );
+  const itemsCriticos = useMemo(
+    () => filas.filter((f) => f.estado === "CRITICO" && !f.quiebreLocal),
+    [filas]
+  );
+  const itemsPorVencer = useMemo(
+    () => filas.filter((f) => f.diasCaducidad > 0 && f.diasCaducidad < 90 && f.total > 0),
+    [filas]
+  );
+
+  const totalUnidadesRecinto = useMemo(
+    () => filas.reduce((acc, f) => acc + f.total, 0),
+    [filas]
+  );
   const pedidosEnTransito = pedidosCarro.filter((p) => p.estado === "En camino").length;
-  const fechaEmisionISO = new Date().toISOString().slice(0, 10);
-  const fechaHoraLegible = new Date().toLocaleString("es-CL", {
+
+  const ahora = new Date();
+  const fechaEmisionISO = ahora.toISOString().slice(0, 10);
+  const fechaHoraLegible = ahora.toLocaleString("es-CL", {
     dateStyle: "long",
     timeStyle: "short",
   });
+  const fechaCortaCabecera = ahora.toLocaleDateString("es-CL", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+  const horaCortaCabecera = ahora.toLocaleTimeString("es-CL", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 
-  const obtenerFechaCaducidadFEFO = (m: MedicamentoArsenal): string => {
-    if (!m.lotes || m.lotes.length === 0) return "Sin lote activo";
-    const lotesOrdenados = [...m.lotes].sort(
-      (a, b) => a.dias_para_vencer - b.dias_para_vencer
+  // Navegación directa a Solicitud de Stock precargando el medicamento y lote FEFO sugerido
+  const handleSolicitarReposicion = (fila: FilaVigilancia) => {
+    const esQuiebre = fila.estado === "QUIEBRE" || !!fila.quiebreLocal;
+    const esCritico = fila.estado === "CRITICO";
+    const prioridad = esQuiebre
+      ? "Quiebre Asistencial"
+      : esCritico
+      ? "Urgente"
+      : "Normal";
+
+    const unidadDestino =
+      recinto === "SAPU" || fila.quiebreLocal === "SAPU"
+        ? "Urgencia SAPU / Box de Reanimación"
+        : "Farmacia Ambulatoria Central";
+
+    const cant = Math.max(10, fila.cantidadSugerida || 30);
+
+    programarPrefillSolicitudStock({
+      destinoTemplate: "BODEGA",
+      medicamentoId: fila.med.id,
+      medicamentoNombre: fila.med.nombre_generico,
+      concentracion: fila.med.concentracion,
+      loteSugerido: fila.loteFefo,
+      cantidadSugerida: cant,
+      unidadDestino,
+      prioridad,
+      motivo: esQuiebre
+        ? `Reposición prioritaria por quiebre de stock (${fila.med.nombre_generico} ${fila.med.concentracion}) detectado en Vigilancia Dashboard.`
+        : `Reposición preventiva asistencial (${ETIQUETA_ESTADO[fila.estado]} · Cobertura ${formatearCobertura(
+            fila.coberturaDias
+          )}) — Lote FEFO sugerido ${fila.loteFefo}.`,
+      timestamp: Date.now(),
+    });
+
+    if (setVista) {
+      setVista("carros");
+    }
+    avisar(
+      `Solicitud precargada: ${fila.med.nombre_generico} ${fila.med.concentracion} (+${cant} u. · Lote ${fila.loteFefo}).`
     );
-    return lotesOrdenados[0].fecha_vencimiento;
   };
 
-  const obtenerLoteFEFO = (m: MedicamentoArsenal): string => {
-    if (!m.lotes || m.lotes.length === 0) return "SIN-LOTE";
-    const lotesOrdenados = [...m.lotes].sort(
-      (a, b) => a.dias_para_vencer - b.dias_para_vencer
+  const handleGestionarCarros = (destino: "BODEGA" | "PARO" | "UNIDOSIS" = "PARO") => {
+    programarPrefillSolicitudStock({
+      destinoTemplate: destino,
+      timestamp: Date.now(),
+    });
+    if (setVista) {
+      setVista("carros");
+    }
+    avisar(
+      destino === "UNIDOSIS"
+        ? "Abriendo gestión de Carro Unidosis Turno 24h..."
+        : destino === "PARO"
+        ? "Abriendo control normativo de Carro de Paro..."
+        : "Abriendo módulo de Solicitud y Carros Clínicos..."
     );
-    return lotesOrdenados[0].numero_lote;
-  };
-
-  const obtenerEtiquetaEstado = (m: MedicamentoArsenal): string => {
-    const dias = menorDiasMed(m);
-    const total = stockTotalMed(m);
-    if (dias <= 0) return "CRÍTICO - LOTE VENCIDO";
-    if (total <= m.stock_critico_alerta) return "CRÍTICO - BAJO UMBRAL";
-    if (dias <= 90) return "ALERTA FEFO - PRÓXIMO A VENCER";
-    if (total <= m.stock_minimo_alerta) return "PRECAUCIÓN - STOCK MÍNIMO";
-    return "ÓPTIMO - VIGENTE";
   };
 
   /**
-   * Exporta el inventario completo a un archivo Excel (.xls compatible con MS Excel / LibreOffice)
-   * ordenado desde el stock más crítico hasta el de mayor cantidad, incluyendo fechas de caducidad.
+   * Exporta el informe auditado del recinto activo a Excel (.xls compatible con MS Excel / LibreOffice).
    */
   const exportarReporteExcel = () => {
-    const filasHtml = medsOrdenados
-      .map((m, idx) => {
-        const bod = stockBodegaMed(m);
-        const vit = stockVitrinaMed(m);
-        const tot = stockTotalMed(m);
-        const dias = menorDiasMed(m);
-        const niv = semaforoDeDias(dias, tot, m.stock_critico_alerta);
-        const fechaCad = obtenerFechaCaducidadFEFO(m);
-        const loteFefo = obtenerLoteFEFO(m);
-        const estadoTexto = obtenerEtiquetaEstado(m);
-
+    const filasHtml = filas
+      .map((f, idx) => {
         const bgFila =
-          niv === "ROJO"
+          f.estado === "QUIEBRE"
+            ? "#FEE2E2"
+            : f.estado === "CRITICO"
             ? "#FFEDD5"
-            : niv === "AMARILLO"
+            : f.estado === "POR_VENCER"
             ? "#FEF3C7"
             : idx % 2 === 0
             ? "#FFFFFF"
             : "#F8FAFC";
 
         const colorEstado =
-          niv === "ROJO" ? "#9A3412" : niv === "AMARILLO" ? "#92400E" : "#065F46";
+          f.estado === "QUIEBRE"
+            ? "#991B1B"
+            : f.estado === "CRITICO"
+            ? "#9A3412"
+            : f.estado === "POR_VENCER"
+            ? "#92400E"
+            : "#065F46";
 
-        const detalleLotes =
-          m.lotes && m.lotes.length > 0
-            ? m.lotes
-                .map(
-                  (l) =>
-                    `${l.numero_lote} (Cad: ${l.fecha_vencimiento}, ${l.dias_para_vencer}d, ${l.stock_total} u.)`
-                )
-                .join(" | ")
-            : "Sin lotes";
-
-        const condiciones: string[] = [];
-        if (m.es_controlado) condiciones.push(`Controlado ISP (${m.tipo_controlado})`);
-        if (m.requiere_cadena_frio) condiciones.push("Cadena de Frío (2°C-8°C)");
-        if (m.esencial_carro_paro) condiciones.push("Esencial Carro de Paro");
+        const etiquetasSanitarias =
+          f.badges.length > 0 ? f.badges.join(" · ") : "Arsenal Estándar APS";
 
         return `<tr style="background-color:${bgFila};">
           <td style="text-align:center;font-weight:bold;border:1px solid #CBD5E1;padding:6px;">${
             idx + 1
           }</td>
           <td style="font-weight:bold;color:${colorEstado};border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            estadoTexto
+            ETIQUETA_ESTADO[f.estado]
           )}</td>
           <td style="font-family:monospace;border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            m.codigo_cenabast
+            f.med.codigo_cenabast
           )}</td>
           <td style="font-weight:bold;border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            m.nombre_generico
+            f.med.nombre_generico
           )}</td>
           <td style="border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            m.concentracion
+            f.med.concentracion
           )}</td>
           <td style="border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            m.forma_farmaceutica
+            f.med.forma_farmaceutica
           )}</td>
           <td style="border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            m.categoria_nombre
+            f.med.categoria_nombre
           )}</td>
-          <td style="text-align:right;font-weight:bold;color:${colorEstado};border:1px solid #CBD5E1;padding:6px;">${tot}</td>
-          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${bod}</td>
-          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${vit}</td>
-          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${
-            m.stock_critico_alerta
-          }</td>
+          <td style="text-align:right;font-weight:bold;color:${colorEstado};border:1px solid #CBD5E1;padding:6px;">${
+          f.total
+        }</td>
+          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${f.stockA}</td>
+          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${f.stockB}</td>
+          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
+            formatearCobertura(f.coberturaDias)
+          )}</td>
+          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${f.stockMinimo}</td>
           <td style="font-family:monospace;border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            loteFefo
+            f.loteFefo
           )}</td>
           <td style="text-align:center;font-weight:bold;border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            fechaCad
+            f.fechaCaducidad
           )}</td>
-          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${dias} días</td>
-          <td style="border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            detalleLotes
-          )}</td>
-          <td style="border:1px solid #CBD5E1;padding:6px;">${escaparHtml(
-            condiciones.join(", ") || "Estándar APS"
-          )}</td>
+          <td style="text-align:right;border:1px solid #CBD5E1;padding:6px;">${
+            f.diasCaducidad
+          } días</td>
+          <td style="border:1px solid #CBD5E1;padding:6px;">${escaparHtml(etiquetasSanitarias)}</td>
         </tr>`;
       })
       .join("");
@@ -187,41 +310,43 @@ export const Dashboard: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
     const contenidoExcel = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head>
         <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
-        <title>Reporte de Inventario y Caducidades CESFAM</title>
+        <title>Auditoría de Inventario y Caducidades CESFAM</title>
       </head>
       <body style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;">
         <table style="border-collapse:collapse;width:100%;">
           <tr>
             <td colspan="16" style="background-color:#C4121A;color:#FFFFFF;font-size:16px;font-weight:bold;padding:10px;border:1px solid #C4121A;">
-              SERVICIO DE SALUD METROPOLITANO · FARMACIA ASISTENCIAL CESFAM — REPORTE DE STOCK CRÍTICO Y CADUCIDADES (FEFO)
+              ${escaparHtml(branding.servicioSalud.toUpperCase())} · ${escaparHtml(
+      branding.nombreCentro.toUpperCase()
+    )} — AUDITORÍA DE STOCK Y CADUCIDADES FEFO (${escaparHtml(cfgRecinto.label.toUpperCase())})
             </td>
           </tr>
           <tr>
             <td colspan="16" style="background-color:#FDF2F2;color:#1C0D0F;font-weight:bold;padding:6px;border:1px solid #CBD5E1;">
-              Fecha de emisión: ${escaparHtml(fechaHoraLegible)} | Ordenado desde el stock más crítico al de mayor disponibilidad | Total medicamentos: ${
-      medsOrdenados.length
-    } (${totalUnidadesFarmacia} unidades totales) | Críticos: ${
-      quiebres.length
-    } | Por vencer (FEFO): ${vencer.length}
+              Emisión: ${escaparHtml(fechaHoraLegible)} | Período: ${escaparHtml(
+      cfgPeriodo.label
+    )} | Quiebres (0 u.): ${itemsQuiebre.length} | Stock Crítico (&lt;5d): ${
+      itemsCriticos.length
+    } | Próximos a Vencer (&lt;90d): ${itemsPorVencer.length} | Total Unidades: ${totalUnidadesRecinto}
             </td>
           </tr>
           <tr style="background-color:#1C0D0F;color:#FFFFFF;font-weight:bold;">
-            <th style="border:1px solid #CBD5E1;padding:8px;">Prioridad</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Estado / Criticidad</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">#</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">Estado Sanitario</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Código CENABAST</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Medicamento (DCI)</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Concentración</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Forma Farmacéutica</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Programa / Categoría</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Stock Total</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Stock Bodega</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Stock Vitrina</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Umbral Crítico</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">${escaparHtml(cfgRecinto.colA)}</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">${escaparHtml(cfgRecinto.colB)}</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">Cobertura Estimada</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">Stock Mínimo (5d)</th>
             <th style="border:1px solid #CBD5E1;padding:8px;">Lote FEFO</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Fecha de Caducidad</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Días para Caducar</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Detalle Lotes y Vencimientos</th>
-            <th style="border:1px solid #CBD5E1;padding:8px;">Condición Normativa</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">Fecha Caducidad</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">Vigencia</th>
+            <th style="border:1px solid #CBD5E1;padding:8px;">Control ISP / MINSAL</th>
           </tr>
           ${filasHtml}
         </table>
@@ -234,233 +359,520 @@ export const Dashboard: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Reporte_Stock_Critico_y_Caducidades_CESFAM_${fechaEmisionISO}.xls`;
+    link.download = `Auditoria_Farmacia_CESFAM_${recinto}_${fechaEmisionISO}.xls`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
     avisar(
-      `Planilla Excel descargada (${medsOrdenados.length} medicamentos ordenados de más crítico a mayor stock con fechas de caducidad).`
+      `Planilla Excel descargada (${filas.length} ítems · ${cfgRecinto.label} · estados diferenciados y cobertura).`
     );
   };
 
-  /**
-   * Genera el Reporte PDF Institucional abriendo el documento formal de impresión/PDF
-   * sin elementos de navegación de la página.
-   */
   const exportarReportePDF = () => {
     const tituloOriginal = document.title;
-    document.title = `Reporte_Oficial_Farmacia_CESFAM_${fechaEmisionISO}`;
-    avisar("Preparando Reporte PDF institucional... Elija 'Guardar como PDF' en la ventana.");
+    document.title = `Auditoria_Farmacia_CESFAM_${recinto}_${fechaEmisionISO}`;
+    avisar("Preparando Acta de Auditoría PDF... Elija 'Guardar como PDF' en la ventana.");
     setTimeout(() => {
       window.print();
       document.title = tituloOriginal;
     }, 100);
   };
 
-  const kpis = [
-    {
-      t: "Alertas de Vencimiento (FEFO)",
-      v: vencer.length,
-      d: vencer.map((m) => m.nombre_generico).join(", ") || "Sin alertas de vencimiento",
-      e: "Próximo a Vencer",
-      i: <CalendarClock size={26} aria-hidden />,
-      c: "border-amber-300 bg-[#FFF9DB] text-amber-950",
-    },
-    {
-      t: "Quiebres / Stock Crítico",
-      v: quiebres.length,
-      d: quiebres.map((m) => m.nombre_generico).join(", ") || "Sin quiebres de stock",
-      e: "Stock Crítico",
-      i: <AlertOctagon size={26} className="text-orange-600" aria-hidden />,
-      c: "border-2 border-orange-400 bg-orange-50 text-orange-950",
-    },
-    {
-      t: "Dispensaciones de Hoy",
-      v: 48,
-      d: "32 crónicos · 11 GES · 5 morbilidad",
-      e: "Operación Normal",
-      i: <ClipboardCheck size={26} aria-hidden />,
-      c: "border-emerald-300 bg-[#EBFBEE] text-emerald-950",
-    },
-    {
-      t: "Arsenal y Carros Activos",
-      v: meds.length,
-      d: `${totalUnidadesFarmacia} u. totales · ${carros.length} carros (${pedidosEnTransito} pedido en camino)`,
-      e: "Catálogo Activo",
-      i: <Boxes size={26} aria-hidden />,
-      c: "border-[#F8C8CB] bg-[#FDF2F2] text-[#1C0D0F]",
-    },
-  ];
+  const tituloKpiDispensaciones =
+    periodo === "HOY"
+      ? "Entregas de Hoy"
+      : periodo === "7D"
+      ? "Entregas (7 días)"
+      : "Entregas del Mes";
 
-  const semana = [
-    { d: "Lunes", n: 41 },
-    { d: "Martes", n: 52 },
-    { d: "Miércoles", n: 47 },
-    { d: "Jueves", n: 58 },
-    { d: "Viernes", n: 48 },
-  ];
-  const max = Math.max(...semana.map((s) => s.n));
+  const tendenciaPositiva = resumenDisp.variacionPct >= 0;
+  const textoTendencia = `${tendenciaPositiva ? "+" : ""}${resumenDisp.variacionPct.toLocaleString(
+    "es-CL",
+    { maximumFractionDigits: 0 }
+  )}% ${resumenDisp.etiquetaComparacion}`;
+
+  const totalCriticosYQuiebres = itemsQuiebre.length + itemsCriticos.length;
+  const seccionTablaRef = React.useRef<HTMLDivElement | null>(null);
+
+  const activarFiltroDesdeKpi = (nuevoFiltro: FiltroTablaVigilancia) => {
+    const siguiente = filtroTabla === nuevoFiltro ? "TODOS" : nuevoFiltro;
+    setFiltroTabla(siguiente);
+    setTimeout(() => {
+      seccionTablaRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 60);
+  };
 
   return (
     <>
       {/* ================= VISTA EN PANTALLA (OCULTA AL IMPRIMIR PDF) ================= */}
-      <div className="pantalla-no-imprimir">
-        <PageTitle
-          icon={<LayoutDashboard size={26} />}
-          title="Reportes y Dashboard"
-          subtitle={`Panel principal de control asistencial · Datos ${
-            origen === "api" ? "en vivo del servidor Django REST" : "activos del sistema"
-          }`}
-        />
-
-        <HelpBanner
-          titulo="Resumen operativo de la Farmacia en 3 pasos"
-          pasos={[
-            "Revise los 4 indicadores superiores de vencimiento FEFO, stock crítico y entregas del día.",
-            "Consulte la tabla rápida ordenada desde el stock más crítico y el gráfico de atenciones semanales.",
-            "Exporte el informe consolidado a PDF o Excel (ordenado por criticidad y caducidad) con los botones inferiores.",
-          ]}
-        />
-
-        {/* Tarjetas de KPIs Operacionales */}
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {kpis.map((k) => (
-            <section key={k.t} className={`rounded-2xl border p-4 shadow-sm ${k.c}`}>
-              <div className="flex items-center justify-between">
-                {k.i}
-                <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-extrabold shadow-sm">
-                  {k.e}
-                </span>
-              </div>
-              <p className="mt-2.5 text-4xl font-black">{k.v}</p>
-              <h2 className="mt-0.5 text-sm font-extrabold">{k.t}</h2>
-              <p className="mt-1 truncate text-xs opacity-85" title={k.d}>
-                {k.d}
+      <div className="pantalla-no-imprimir space-y-6">
+        {/* Cabecera limpia con aire visual, filtros simples y Guía Rápida */}
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
+          <div className="flex items-center gap-3.5">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#FCEAEB] text-[#C4121A] shadow-inner">
+              <LayoutDashboard size={25} aria-hidden />
+            </span>
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-[#1C0D0F]">
+                Reportes y Dashboard
+              </h1>
+              <p className="mt-0.5 text-sm font-medium text-slate-600">
+                Resumen claro del stock, vencimientos y entregas de{" "}
+                <strong className="font-bold text-[#9E0E15]">{cfgRecinto.label}</strong>
               </p>
-            </section>
-          ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Selector de Recinto / Botiquín */}
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 shadow-sm">
+              <Building2 size={16} className="text-[#C4121A] shrink-0" aria-hidden />
+              <label htmlFor="selector-recinto-dashboard" className="sr-only">
+                Seleccionar área de farmacia
+              </label>
+              <select
+                id="selector-recinto-dashboard"
+                value={recinto}
+                onChange={(e) => {
+                  setRecinto(e.target.value as RecintoId);
+                  setFiltroTabla("PRIORITARIOS");
+                }}
+                className="bg-transparent text-xs sm:text-sm font-bold text-[#1C0D0F] focus:outline-none cursor-pointer"
+              >
+                {RECINTOS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Filtro rápido de Período */}
+            <div
+              role="group"
+              aria-label="Período de consulta"
+              className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/90 p-1"
+            >
+              {PERIODOS.map((p) => {
+                const activo = periodo === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPeriodo(p.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                      activo
+                        ? "bg-[#C4121A] text-white shadow-sm"
+                        : "text-slate-700 hover:bg-white hover:text-[#1C0D0F]"
+                    }`}
+                  >
+                    {p.corto === "Mes / REM" ? "Mes" : p.corto}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Fecha actual discreta */}
+            <div className="hidden xl:flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm">
+              <Calendar size={15} className="text-[#C4121A]" aria-hidden />
+              <span className="capitalize">{fechaCortaCabecera}</span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-500">{horaCortaCabecera}</span>
+            </div>
+
+            {/* Botón de Guía Rápida */}
+            <button
+              type="button"
+              aria-expanded={guiaAbierta}
+              onClick={() => setGuiaAbierta((prev) => !prev)}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition shadow-sm ${
+                guiaAbierta
+                  ? "border-[#C4121A] bg-[#FDF2F2] text-[#C4121A]"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-[#F5C2C6] hover:bg-[#FDF2F2] hover:text-[#C4121A]"
+              }`}
+            >
+              <Lightbulb size={15} className="text-[#C4121A]" aria-hidden />
+              <span>{guiaAbierta ? "Ocultar guía rápida" : "Guía rápida"}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Guía Rápida en lenguaje sencillo */}
+        {guiaAbierta && (
+          <section
+            aria-label="Guía rápida de uso"
+            className="rounded-2xl border border-[#F5C2C6] bg-[#FCF0F1] p-5 shadow-sm"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-base font-black text-[#1C0D0F]">
+                <Lightbulb size={19} className="text-[#C4121A]" aria-hidden />
+                <span>¿Cómo revisar el estado de la farmacia en 3 pasos?</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setGuiaAbierta(false)}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold text-[#C4121A] hover:bg-[#FBE6E8]"
+              >
+                Cerrar <ChevronUp size={15} aria-hidden />
+              </button>
+            </div>
+            <ol className="grid gap-3 md:grid-cols-3">
+              {[
+                "Haga clic en las tarjetas superiores de Vencimiento o Stock Crítico para ver de inmediato esos medicamentos en la tabla.",
+                "En la tabla revise cuántas unidades quedan en Bodega y Vitrina, y pulse 'Reponer' o 'Solicitar' cuando falte stock.",
+                "Revise a la derecha las entregas de la semana, el estado de los carros clínicos o descargue el reporte en PDF o Excel.",
+              ].map((paso, idx) => (
+                <li
+                  key={idx}
+                  className="flex items-start gap-3 rounded-xl border border-[#FCE1E3] bg-white p-3.5 text-xs sm:text-sm font-medium text-slate-800"
+                >
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#C4121A] text-xs font-black text-white">
+                    {idx + 1}
+                  </span>
+                  <span className="leading-relaxed">{paso}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        {/* ================= 4 TARJETAS SUPERIORES (KPIs LIMPIOS Y ESCANEABLES) ================= */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {/* KPI 1: Alertas de Vencimiento (filtra tabla al hacer clic) */}
+          <button
+            type="button"
+            aria-pressed={filtroTabla === "FEFO"}
+            onClick={() => activarFiltroDesdeKpi("FEFO")}
+            className={`group flex flex-col justify-between rounded-2xl border p-5 text-left transition-all hover:shadow-md ${
+              filtroTabla === "FEFO"
+                ? "border-2 border-amber-500 bg-amber-50 ring-2 ring-amber-200 shadow-md"
+                : "border-amber-200 bg-amber-50/70 hover:border-amber-400 hover:bg-amber-50"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                <CalendarClock size={23} aria-hidden />
+              </span>
+              <span className="text-xs font-bold text-amber-900/80 group-hover:text-amber-950">
+                {filtroTabla === "FEFO" ? "✓ Filtro activo" : "Ver en tabla →"}
+              </span>
+            </div>
+            <div className="mt-4">
+              <p className="text-4xl font-black tracking-tight text-amber-950">
+                {itemsPorVencer.length}
+              </p>
+              <h2 className="mt-1.5 text-base font-extrabold text-amber-950">
+                Alertas de Vencimiento
+              </h2>
+              <p className="mt-1 text-xs font-medium text-amber-900/85">
+                {itemsPorVencer.length === 0
+                  ? "Ningún lote vence en los próximos 90 días"
+                  : "Lotes que vencen dentro de los próximos 90 días"}
+              </p>
+            </div>
+          </button>
+
+          {/* KPI 2: Quiebres y Stock Crítico (filtra tabla al hacer clic) */}
+          <button
+            type="button"
+            aria-pressed={filtroTabla === "QUIEBRES_CRITICOS"}
+            onClick={() => activarFiltroDesdeKpi("QUIEBRES_CRITICOS")}
+            className={`group flex flex-col justify-between rounded-2xl border p-5 text-left transition-all hover:shadow-md ${
+              filtroTabla === "QUIEBRES_CRITICOS"
+                ? "border-2 border-[#C4121A] bg-red-50 ring-2 ring-red-200 shadow-md"
+                : "border-red-200 bg-red-50/70 hover:border-[#C4121A]/60 hover:bg-red-50"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-100 text-[#C4121A]">
+                <AlertOctagon size={23} aria-hidden />
+              </span>
+              <span className="text-xs font-bold text-[#9E0E15] group-hover:text-[#C4121A]">
+                {filtroTabla === "QUIEBRES_CRITICOS" ? "✓ Filtro activo" : "Ver en tabla →"}
+              </span>
+            </div>
+            <div className="mt-4">
+              <p className="text-4xl font-black tracking-tight text-[#1C0D0F]">
+                {totalCriticosYQuiebres}
+              </p>
+              <h2 className="mt-1.5 text-base font-extrabold text-[#1C0D0F]">
+                Quiebres y Stock Crítico
+              </h2>
+              <p className="mt-1 text-xs font-medium text-slate-700">
+                {totalCriticosYQuiebres === 0
+                  ? "Todo el stock está sobre el nivel mínimo"
+                  : `${itemsQuiebre.length} sin stock y ${itemsCriticos.length} con pocas unidades`}
+              </p>
+            </div>
+          </button>
+
+          {/* KPI 3: Entregas Realizadas */}
+          <section className="flex flex-col justify-between rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 text-emerald-950 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
+                <ClipboardCheck size={23} aria-hidden />
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">
+                {tendenciaPositiva ? (
+                  <TrendingUp size={14} aria-hidden />
+                ) : (
+                  <TrendingDown size={14} aria-hidden />
+                )}
+                <span>{textoTendencia}</span>
+              </span>
+            </div>
+            <div className="mt-4">
+              <p className="text-4xl font-black tracking-tight text-emerald-950">
+                {resumenDisp.total.toLocaleString("es-CL")}
+              </p>
+              <h2 className="mt-1.5 text-base font-extrabold text-emerald-950">
+                {tituloKpiDispensaciones}
+              </h2>
+              <p className="mt-1 text-xs font-medium text-emerald-900/85">
+                Recetas entregadas gratuitamente a pacientes
+              </p>
+            </div>
+          </section>
+
+          {/* KPI 4: Medicamentos Disponibles */}
+          <button
+            type="button"
+            aria-pressed={filtroTabla === "TODOS"}
+            onClick={() => activarFiltroDesdeKpi("TODOS")}
+            className={`group flex flex-col justify-between rounded-2xl border p-5 text-left transition-all hover:shadow-md ${
+              filtroTabla === "TODOS"
+                ? "border-2 border-slate-500 bg-white ring-2 ring-slate-200 shadow-md"
+                : "border-slate-200 bg-white hover:border-slate-300"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FDF2F2] text-[#C4121A]">
+                <Boxes size={23} aria-hidden />
+              </span>
+              <span className="text-xs font-bold text-slate-600 group-hover:text-[#1C0D0F]">
+                {filtroTabla === "TODOS" ? "✓ Viendo todos" : "Ver catálogo →"}
+              </span>
+            </div>
+            <div className="mt-4">
+              <p className="text-4xl font-black tracking-tight text-[#1C0D0F]">
+                {filas.length}
+              </p>
+              <h2 className="mt-1.5 text-base font-extrabold text-[#1C0D0F]">
+                Medicamentos en Stock
+              </h2>
+              <p className="mt-1 text-xs font-medium text-slate-600">
+                {totalUnidadesRecinto.toLocaleString("es-CL")} unidades totales en el recinto
+              </p>
+            </div>
+          </button>
         </div>
 
-        {/* Cuerpo en 2 Columnas: Tabla de Vigilancia FEFO + Gráfico de Dispensaciones */}
-        <div className="mb-6 grid gap-5 lg:grid-cols-12">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-black text-[#1C0D0F]">
-                Vigilancia Rápida de Stock Crítico y Caducidad FEFO
-              </h2>
-              <span className="text-xs font-bold text-[#B80F16]">
-                Top {Math.min(6, medsOrdenados.length)} más críticos primero
+        {/* ================= CUERPO PRINCIPAL EN 2 COLUMNAS ================= */}
+        <div className="grid gap-6 lg:grid-cols-12 items-start">
+          {/* Columna Izquierda (7 cols): Tabla de Vigilancia Simple y Legible */}
+          <div ref={seccionTablaRef} className="lg:col-span-7">
+            <VigilanciaStockTable
+              filas={filas}
+              recinto={recinto}
+              filtro={filtroTabla}
+              onCambiarFiltro={setFiltroTabla}
+              onSolicitarReposicion={handleSolicitarReposicion}
+            />
+          </div>
+
+          {/* Columna Derecha (5 cols): Gráfico Semanal + Estado Carros Clínicos */}
+          <div className="space-y-6 lg:col-span-5">
+            <DispensacionesSemanaChart recinto={recinto} periodo={periodo} />
+            <EstadoCarrosPanel
+              carros={carrosDashboard}
+              pedidosEnTransito={pedidosEnTransito}
+              onGestionarCarros={handleGestionarCarros}
+            />
+          </div>
+        </div>
+
+        {/* ================= INDICADORES POR CATEGORÍA, PRODUCTO Y PREDICCIÓN CENABAST 90D ================= */}
+        <section className="grid gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-black text-[#1C0D0F]">
+                  Indicadores por Categoría Farmacológica y Producto
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Distribución real de stock en Bodega, Vitrina, alertas FEFO y criticidad por grupo terapéutico
+                </p>
+              </div>
+              <span className="rounded-full bg-[#FCF0F1] px-3 py-1 text-xs font-extrabold text-[#9E0E15]">
+                {indicadoresPorCategoria.length} categorías activas
               </span>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-200/90">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-[#FBEBEB] font-extrabold text-[#1C0D0F]">
-                    <th className="px-3.5 py-2.5">Medicamento</th>
-                    <th className="px-3.5 py-2.5">Lote y Caducidad</th>
-                    <th className="px-3.5 py-2.5">Bodega</th>
-                    <th className="px-3.5 py-2.5">Vitrina</th>
-                    <th className="px-3.5 py-2.5">Total</th>
-                    <th className="px-3.5 py-2.5">Estado</th>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 font-extrabold uppercase text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5">Categoría</th>
+                    <th className="px-3 py-2.5 text-center">Productos</th>
+                    <th className="px-3 py-2.5 text-right">Bodega</th>
+                    <th className="px-3 py-2.5 text-right">Vitrina</th>
+                    <th className="px-3 py-2.5 text-right">Total</th>
+                    <th className="px-3 py-2.5 text-center">FEFO &lt;90d</th>
+                    <th className="px-3 py-2.5 text-center">Críticos</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {medsOrdenados.slice(0, 6).map((m) => {
-                    const dias = menorDiasMed(m);
-                    const tot = stockTotalMed(m);
-                    const fechaCad = obtenerFechaCaducidadFEFO(m);
-                    return (
-                      <tr key={m.id} className="hover:bg-slate-50/80">
-                        <td className="px-3.5 py-2.5 font-bold text-[#1C0D0F]">
-                          {m.nombre_generico} {m.concentracion}
-                        </td>
-                        <td className="px-3.5 py-2.5 font-mono text-slate-600">
-                          <div>{obtenerLoteFEFO(m)}</div>
-                          <div className="text-[11px] font-sans font-semibold text-slate-500">
-                            Vence: {fechaCad} ({dias}d)
-                          </div>
-                        </td>
-                        <td className="px-3.5 py-2.5 font-bold text-slate-700">
-                          {stockBodegaMed(m)}
-                        </td>
-                        <td className="px-3.5 py-2.5 font-bold text-[#B80F16]">
-                          {stockVitrinaMed(m)}
-                        </td>
-                        <td className="px-3.5 py-2.5 font-black text-slate-900">
-                          {tot} u.
-                        </td>
-                        <td className="px-3.5 py-2.5">
-                          <Semaforo nivel={semaforoDeDias(dias, tot, m.stock_critico_alerta)} />
-                        </td>
-                      </tr>
-                    );
-                  })}
+                <tbody className="divide-y divide-slate-100">
+                  {indicadoresPorCategoria.map((c) => (
+                    <tr key={c.categoria} className="hover:bg-slate-50">
+                      <td className="px-3 py-2.5 font-extrabold text-slate-900">{c.categoria}</td>
+                      <td className="px-3 py-2.5 text-center font-bold">{c.total_productos}</td>
+                      <td className="px-3 py-2.5 text-right font-mono">{c.stock_bodega.toLocaleString("es-CL")}</td>
+                      <td className="px-3 py-2.5 text-right font-mono">{c.stock_vitrina.toLocaleString("es-CL")}</td>
+                      <td className="px-3 py-2.5 text-right font-mono font-black text-[#1C0D0F]">
+                        {c.stock_total.toLocaleString("es-CL")}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-black ${
+                            c.lotes_por_vencer_90d > 0
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {c.lotes_por_vencer_90d}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-black ${
+                            c.productos_criticos > 0
+                              ? "bg-red-100 text-red-900"
+                              : "bg-emerald-100 text-emerald-900"
+                          }`}
+                        >
+                          {c.productos_criticos}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
-          </section>
+          </div>
 
-          <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
-            <div>
-              <h2 className="mb-1 text-base font-black text-[#1C0D0F]">
-                Dispensaciones de la Semana
+          <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 border-b border-slate-100 pb-3">
+              <h2 className="text-base font-black text-[#1C0D0F]">
+                Predicción de Demanda a 90 Días · Sugerencia CENABAST
               </h2>
-              <p className="mb-4 text-xs text-slate-500">
-                Pacientes atendidos gratuitamente por día hábil en ventanilla
+              <p className="text-xs text-slate-600">
+                Proyección basada en cuotas activas GES/Crónicos + consumo histórico (+15% margen Ley 21.198)
               </p>
             </div>
 
-            <div
-              className="flex h-44 items-end gap-3 rounded-xl bg-[#FAF0F1] p-4"
-              role="img"
-              aria-label="Gráfico de barras de dispensaciones diarias"
-            >
-              {semana.map((s) => (
-                <div key={s.d} className="flex flex-1 flex-col items-center gap-1.5">
-                  <span className="text-xs font-extrabold text-[#1C0D0F]">{s.n}</span>
+            {prediccionesCenabast.length === 0 ? (
+              <div className="space-y-2 text-xs">
+                {filas.slice(0, 5).map((f) => (
                   <div
-                    className="w-full rounded-t-lg bg-gradient-to-t from-[#C4121A] to-[#C4121A] shadow-sm transition-all"
-                    style={{ height: `${(s.n / max) * 105}px` }}
-                  />
-                  <span className="text-[11px] font-bold text-slate-600">{s.d.slice(0, 3)}</span>
-                </div>
-              ))}
-            </div>
+                    key={f.med.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-3 py-2"
+                  >
+                    <div>
+                      <p className="font-extrabold text-slate-900">
+                        {f.med.nombre_generico} {f.med.concentracion}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Cobertura estimada: {formatearCobertura(f.coberturaDias)}
+                      </p>
+                    </div>
+                    <span className="rounded-lg bg-[#FCF0F1] px-2.5 py-1 font-mono font-black text-[#C4121A]">
+                      Sugerido: +{Math.max(50, f.cantidadSugerida * 3)} u.
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs max-h-72 overflow-y-auto pr-1">
+                {prediccionesCenabast.slice(0, 6).map((p) => (
+                  <div
+                    key={p.medicamento_id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2"
+                  >
+                    <div>
+                      <p className="font-extrabold text-slate-900">
+                        {p.nombre_generico} {p.concentracion}
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Stock útil: {p.inventario_actual.stock_util_total} u. · Demanda 90d:{" "}
+                        {p.proyeccion_demanda_90_dias.demanda_total_proyectada_90_dias} u. ·{" "}
+                        <strong>{p.indicadores_riesgo_y_abastecimiento.nivel_riesgo_quiebre}</strong>
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-lg bg-[#FCF0F1] px-2.5 py-1 font-mono font-black text-[#C4121A]">
+                      +{p.indicadores_riesgo_y_abastecimiento.sugerencia_abastecimiento_cenabast_unidades} u.
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
 
-            <div className="mt-3 flex items-center justify-between rounded-xl bg-[#FDF2F2] px-3.5 py-2 text-xs font-bold text-[#1C0D0F]">
-              <span className="flex items-center gap-1.5">
-                <Siren size={15} className="text-[#B80F16]" aria-hidden />
-                Estado Carros Clínicos:
-              </span>
-              <span className="text-emerald-700">Operativos ({carros.length} activos)</span>
-            </div>
-          </section>
-        </div>
+        {/* ================= BARRA INFERIOR DE EXPORTACIÓN CON AIRE VISUAL (RF-16) ================= */}
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+          <div>
+            <p className="text-sm font-bold text-[#1C0D0F]">
+              Centro de Reportes Oficiales Exportables en PDF y Excel
+            </p>
+            <p className="text-xs text-slate-600">
+              Seleccione el tipo de reporte sanitario para generarlo directamente desde el servidor o imprimir acta local.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={tipoReporteBackend}
+              onChange={(e) => setTipoReporteBackend(e.target.value)}
+              aria-label="Tipo de reporte oficial a exportar"
+              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-xs font-extrabold text-slate-800"
+            >
+              <option value="inventario_fefo">Inventario Bodega/Vitrina y Lotes FEFO</option>
+              <option value="indicadores_categorias">Indicadores por Categoría y Producto</option>
+              <option value="prediccion_cenabast">Predicción de Demanda 90d CENABAST</option>
+              <option value="dispensaciones">Historial de Entregas a Pacientes</option>
+              <option value="programas_salud">Cuotas GES/AUGE y Pacientes Crónicos</option>
+              <option value="movimientos_kardex">Kardex Histórico de Movimientos</option>
+              <option value="libro_isp">Libro Digital de Controlados ISP</option>
+            </select>
 
-        {/* Botones de Exportación */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-          <p className="text-xs text-slate-500">
-            Reportes oficiales sin valores comerciales (Farmacia Asistencial Gratuita MINSAL). Ordenados de stock más crítico a mayor stock con fechas de caducidad.
-          </p>
-          <div className="flex flex-wrap gap-3">
             <button
               type="button"
-              className="inline-flex items-center gap-2 rounded-xl bg-[#C4121A] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#9E0E15]"
-              onClick={exportarReportePDF}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#C4121A] px-4 py-2.5 text-xs sm:text-sm font-extrabold text-white shadow-sm transition hover:bg-[#9E0E15]"
+              onClick={() =>
+                descargarReporteOficialBackend("pdf", tipoReporteBackend)
+                  .then(() =>
+                    avisar(`✓ Reporte PDF oficial (${tipoReporteBackend}) descargado desde el servidor.`)
+                  )
+                  .catch(() => exportarReportePDF())
+              }
             >
               <FileText size={16} aria-hidden />
-              Exportar Reporte a PDF
+              Exportar a PDF
             </button>
             <button
               type="button"
-              className="inline-flex items-center gap-2 rounded-xl border border-[#C4121A] bg-white px-5 py-2.5 text-xs font-extrabold text-[#C4121A] shadow-sm transition hover:bg-[#FDF2F2]"
-              onClick={exportarReporteExcel}
+              className="inline-flex items-center gap-2 rounded-xl border-2 border-[#C4121A] bg-white px-4 py-2.5 text-xs sm:text-sm font-extrabold text-[#C4121A] shadow-sm transition hover:bg-[#FDF2F2]"
+              onClick={() =>
+                descargarReporteOficialBackend("xlsx", tipoReporteBackend)
+                  .then(() =>
+                    avisar(`✓ Planilla Excel .xlsx oficial (${tipoReporteBackend}) descargada.`)
+                  )
+                  .catch(() => exportarReporteExcel())
+              }
             >
               <FileSpreadsheet size={16} aria-hidden />
-              Exportar a Excel
+              Exportar a Excel (.xlsx)
             </button>
           </div>
         </div>
@@ -471,19 +883,19 @@ export const Dashboard: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
         <div className="border-b-2 border-black pb-3 mb-4 flex items-start justify-between">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider">
-              Ministerio de Salud · Servicio de Salud Metropolitano · Red de Atención Primaria (APS)
+              Ministerio de Salud · {branding.servicioSalud} · Red de Atención Primaria (APS)
             </p>
             <h1 className="text-lg font-black uppercase mt-0.5">
-              Informe Consolidado de Inventario, Criticidad y Caducidades (FEFO)
+              Acta de Vigilancia de Stock, Cobertura y Caducidades FEFO — {cfgRecinto.label}
             </h1>
             <p className="text-xs font-semibold">
-              Unidad de Farmacia Asistencial CESFAM · Establecimiento Público Gratuito (Sin Fines Comerciales)
+              {branding.sigla} · {branding.nombreCentro} · Período: {cfgPeriodo.label}
             </p>
           </div>
           <div className="text-right text-xs border border-black p-2">
-            <p className="font-black">FOLIO REPORTE: REP-{fechaEmisionISO.replace(/-/g, "")}</p>
+            <p className="font-black">FOLIO AUDITORÍA: AUD-{fechaEmisionISO.replace(/-/g, "")}</p>
             <p>Emisión: {fechaHoraLegible}</p>
-            <p>Total Ítems: {medsOrdenados.length} medicamentos</p>
+            <p>Total Ítems: {filas.length} medicamentos</p>
           </div>
         </div>
 
@@ -491,84 +903,80 @@ export const Dashboard: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
         <table className="w-full border-collapse text-xs mb-4">
           <thead>
             <tr>
-              <th className="text-left font-bold">Quiebres / Stock Crítico</th>
-              <th className="text-left font-bold">Alertas Vencimiento FEFO (≤90d)</th>
-              <th className="text-left font-bold">Unidades Totales Farmacia</th>
-              <th className="text-left font-bold">Carros Clínicos y Pedidos</th>
+              <th className="text-left font-bold">Quiebres (0 u.)</th>
+              <th className="text-left font-bold">Stock Crítico (&lt; 5d cob.)</th>
+              <th className="text-left font-bold">Alertas FEFO (&lt; 90d)</th>
+              <th className="text-left font-bold">Dispensaciones ({cfgPeriodo.corto})</th>
+              <th className="text-left font-bold">Carros Clínicos</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td className="font-bold">{quiebres.length} medicamentos bajo umbral</td>
-              <td className="font-bold">{vencer.length} medicamentos próximos a vencer</td>
-              <td className="font-bold">{totalUnidadesFarmacia} unidades físicas</td>
-              <td>
-                {carros.length} carros operativos ({pedidosEnTransito} solicitud en tránsito)
+              <td className="font-bold">{itemsQuiebre.length} medicamentos agotados</td>
+              <td className="font-bold">{itemsCriticos.length} bajo umbral mínimo</td>
+              <td className="font-bold">{itemsPorVencer.length} próximos a caducar</td>
+              <td className="font-bold">
+                {resumenDisp.total} atenciones ({textoTendencia})
               </td>
+              <td>{carrosDashboard.length} carros supervisados</td>
             </tr>
           </tbody>
         </table>
 
-        {/* Tabla Completa Ordenada de Más Crítico a Mayor Stock */}
+        {/* Nómina Completa del Arsenal Auditado */}
         <h2 className="text-xs font-black uppercase mb-1.5">
-          Nómina Completa de Arsenal Farmacéutico (Ordenada de Más Crítico a Mayor Stock y Fecha de Caducidad)
+          Nómina de Arsenal Farmacéutico Auditado (Priorizada por Severidad Sanitaria y FEFO)
         </h2>
-        <table className="w-full border-collapse text-[10px] mb-6">
+        <table className="w-full border-collapse text-[10px] mb-5">
           <thead>
             <tr>
               <th>#</th>
-              <th>Estado / Prioridad</th>
+              <th>Estado</th>
               <th>Cód. CENABAST</th>
-              <th>Medicamento y Concentración</th>
-              <th>Stock Total</th>
-              <th>Bodega</th>
-              <th>Vitrina</th>
-              <th>Crítico</th>
+              <th>Medicamento y Control ISP/GES</th>
+              <th>Total</th>
+              <th>{cfgRecinto.colA}</th>
+              <th>{cfgRecinto.colB}</th>
+              <th>Cobertura</th>
               <th>Lote FEFO</th>
-              <th>Fecha Caducidad</th>
+              <th>Caducidad</th>
               <th>Vigencia</th>
             </tr>
           </thead>
           <tbody>
-            {medsOrdenados.map((m, idx) => {
-              const tot = stockTotalMed(m);
-              const bod = stockBodegaMed(m);
-              const vit = stockVitrinaMed(m);
-              const dias = menorDiasMed(m);
-              return (
-                <tr key={m.id}>
-                  <td className="text-center font-bold">{idx + 1}</td>
-                  <td className="font-bold">{obtenerEtiquetaEstado(m)}</td>
-                  <td className="font-mono">{m.codigo_cenabast}</td>
-                  <td>
-                    <strong>{m.nombre_generico}</strong> {m.concentracion} ({m.forma_farmaceutica})
-                  </td>
-                  <td className="text-right font-black">{tot} u.</td>
-                  <td className="text-right">{bod}</td>
-                  <td className="text-right">{vit}</td>
-                  <td className="text-right">{m.stock_critico_alerta}</td>
-                  <td className="font-mono">{obtenerLoteFEFO(m)}</td>
-                  <td className="text-center font-bold">{obtenerFechaCaducidadFEFO(m)}</td>
-                  <td className="text-right">{dias} días</td>
-                </tr>
-              );
-            })}
+            {filas.map((f, idx) => (
+              <tr key={f.med.id}>
+                <td className="text-center font-bold">{idx + 1}</td>
+                <td className="font-bold">{ETIQUETA_ESTADO[f.estado]}</td>
+                <td className="font-mono">{f.med.codigo_cenabast}</td>
+                <td>
+                  <strong>{f.med.nombre_generico}</strong> {f.med.concentracion}
+                  {f.badges.length > 0 ? ` [${f.badges.join(", ")}]` : ""}
+                </td>
+                <td className="text-right font-black">{f.total} u.</td>
+                <td className="text-right">{f.stockA}</td>
+                <td className="text-right">{f.stockB}</td>
+                <td className="text-right">{formatearCobertura(f.coberturaDias)}</td>
+                <td className="font-mono">{f.loteFefo}</td>
+                <td className="text-center font-bold">{f.fechaCaducidad}</td>
+                <td className="text-right">{f.diasCaducidad}d</td>
+              </tr>
+            ))}
           </tbody>
         </table>
 
         {/* Firmas de Conformidad Normativa */}
-        <div className="mt-10 grid grid-cols-2 gap-12 pt-6 text-center text-xs">
+        <div className="mt-8 grid grid-cols-2 gap-12 pt-5 text-center text-xs">
           <div className="border-t border-black pt-2">
             <p className="font-bold">Químico Farmacéutico (Q.F.) Director Técnico</p>
-            <p className="text-[10px]">Visación Técnica de Stock Crítico y Control FEFO · D.S. 466 MINSAL</p>
+            <p className="text-[10px]">Visación Técnica de Stock, Controlados ISP y FEFO · D.S. 466 MINSAL</p>
           </div>
           <div className="border-t border-black pt-2">
             <p className="font-bold">Jefatura de Farmacia / Dirección CESFAM</p>
-            <p className="text-[10px]">Recepción Conforme para Reposición CENABAST / Droguería</p>
+            <p className="text-[10px]">Recepción Conforme para Reposición CENABAST / Corte REM</p>
           </div>
         </div>
       </div>
     </>
   );
 };
-

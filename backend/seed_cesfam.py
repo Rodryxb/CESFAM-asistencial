@@ -35,6 +35,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import (
+    ActaMermaCuarentena,
     CarroClinico,
     CategoriaMedicamento,
     DetalleReceta,
@@ -43,6 +44,7 @@ from core.models import (
     HL7FHIRValidationLog,
     ImmutableAuditDAG,
     InscripcionProgramaSalud,
+    RegistroCadenaFrio,
     LibroControladoISP,
     Lote,
     Medicamento,
@@ -143,33 +145,35 @@ def ejecutar_semilla_cesfam() -> dict:
     # 2. USUARIOS FUNCIONARIOS CESFAM
     # ------------------------------------------------------------------
     usuarios_config = [
-        ("admin.cesfam", rut_valido(13456789), "Rodrigo", "Castro Sandoval", "ADMIN", "SIS-ADM-001", True),
-        ("qf.nataly.caamano", rut_valido(15234890), "Nataly", "Caamaño Vega", "QF", "SIS-QF-48291", True),
-        ("tens.camila.fuentes", rut_valido(18923456), "Camila", "Fuentes Riquelme", "TECNICO", "SIS-TENS-99210", False),
-        ("enf.matias.herrera", rut_valido(16789123), "Matías", "Herrera Sepúlveda", "CLINICO", "SIS-ENF-71543", False),
+        ("admin.cesfam", rut_valido(13456789), "Rodrigo", "Castro Sandoval", "ADMIN", "SIS-ADM-001", True, date(1985, 4, 12), "preset:0"),
+        ("qf.nataly.caamano", rut_valido(15234890), "Nataly", "Caamaño Vega", "QF", "SIS-QF-48291", True, date(1990, 8, 23), "preset:1"),
+        ("tens.camila.fuentes", rut_valido(18923456), "Camila", "Fuentes Riquelme", "TECNICO", "SIS-TENS-99210", False, date(1996, 2, 17), "preset:2"),
+        ("enf.matias.herrera", rut_valido(16789123), "Matías", "Herrera Sepúlveda", "CLINICO", "SIS-ENF-71543", False, date(1992, 11, 5), "preset:3"),
     ]
 
     usuarios = {}
-    for uname, rut_u, fname, lname, rol_cod, sis_reg, mfa in usuarios_config:
+    for uname, rut_u, fname, lname, rol_cod, sis_reg, mfa, fnac, foto in usuarios_config:
+        email_user = "matias.herrera@cesfam-saludpublica.cl" if uname == "enf.matias.herrera" else f"{uname}@cesfam-saludpublica.cl"
         user, created = Usuario.objects.update_or_create(
             username=uname,
             defaults={
                 "rut": rut_u,
                 "first_name": fname,
                 "last_name": lname,
-                "email": f"{uname}@cesfam-saludpublica.cl",
+                "email": email_user,
                 "telefono": "+56 9 8765 4321",
                 "rol": roles[rol_cod],
                 "registro_superintendencia_salud": sis_reg,
                 "mfa_habilitado": mfa,
                 "debe_cambiar_password": False,
+                "fecha_nacimiento": fnac,
+                "foto_perfil": foto,
                 "is_staff": rol_cod in ("ADMIN", "QF"),
                 "is_superuser": rol_cod == "ADMIN",
             },
         )
-        if created:
-            user.set_password("Cesfam2026!Segura")
-            user.save()
+        user.set_password("Cesfam2026!Segura")
+        user.save()
         usuarios[rol_cod] = user
 
     # ------------------------------------------------------------------
@@ -843,6 +847,62 @@ def ejecutar_semilla_cesfam() -> dict:
             paciente=pacientes[2],
             receta=receta_retenida,
             actor_user=usuarios["QF"],
+        )
+
+    # ------------------------------------------------------------------
+    # 9. CONTROL DE CADENA DE FRÍO (2°C - 8°C) Y ACTAS DE MERMA / CUARENTENA
+    # ------------------------------------------------------------------
+    if RegistroCadenaFrio.objects.count() == 0:
+        RegistroCadenaFrio.objects.create(
+            codigo_registro="FRIO-2026-001",
+            fecha=hoy,
+            turno="Mañana (08:30 hrs)",
+            refrigerador="Refrigerador N° 1 - Insulinas y Biológicos (CENABAST)",
+            temperatura_c=4.2,
+            responsable=usuarios["QF"],
+            responsable_nombre=usuarios["QF"].nombre_completo,
+            observaciones="Temperatura estable dentro de norma MINSAL (2°C–8°C). Termómetro digital calibrado.",
+        )
+        RegistroCadenaFrio.objects.create(
+            codigo_registro="FRIO-2026-002",
+            fecha=hoy - timedelta(days=1),
+            turno="Tarde (17:00 hrs)",
+            refrigerador="Refrigerador N° 2 - Vacunatorio y Biológicos PNI",
+            temperatura_c=5.1,
+            responsable=usuarios["TECNICO"],
+            responsable_nombre=usuarios["TECNICO"].nombre_completo,
+            observaciones="Control vespertino conforme sin apertura prolongada.",
+        )
+
+    if ActaMermaCuarentena.objects.count() == 0:
+        ActaMermaCuarentena.objects.create(
+            codigo_merma="MERMA-2026-081",
+            folio_acta="ACTA-ISP-081-2026",
+            medicamento=meds["LOSARTAN"],
+            medicamento_nombre="Losartán Potásico 50 mg",
+            lote=lotes["LOT-LOS-2024-VENC"],
+            numero_lote="LOT-LOS-2024-VENC",
+            cantidad=15,
+            motivo="Vencimiento (Días <= 0)",
+            estado=ActaMermaCuarentena.EstadoMerma.EN_CUARENTENA,
+            responsable_qf=usuarios["QF"],
+            responsable_nombre=usuarios["QF"].nombre_completo,
+            observaciones="Frascos separados en estante de cuarentena bajo llave en espera de acta de destrucción ISP.",
+        )
+        ActaMermaCuarentena.objects.create(
+            codigo_merma="MERMA-2026-074",
+            folio_acta="ACTA-ISP-074-2026",
+            medicamento=meds["INSULINA_NPH"],
+            medicamento_nombre="Insulina Humana NPH 100 UI/mL",
+            lote=lotes["LOT-INS-2026-AMAR"],
+            numero_lote="LOT-INS-FROZ",
+            cantidad=4,
+            motivo="Quiebre de Cadena de Frío (> 8°C)",
+            estado=ActaMermaCuarentena.EstadoMerma.DESTRUIDO_ISP,
+            responsable_qf=usuarios["QF"],
+            responsable_nombre=usuarios["QF"].nombre_completo,
+            observaciones="Excursión térmica descartada para uso clínico y destruida con acta ISP.",
+            fecha_destruccion=timezone.now() - timedelta(days=2),
         )
 
     resumen_prediccion = DemandPredictionService.generar_reporte_prediccion_global(horizonte_dias=90)

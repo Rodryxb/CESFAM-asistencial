@@ -215,6 +215,9 @@ CREATE TABLE IF NOT EXISTS cesfam_dispensacion (
     tercero_rut VARCHAR(15) NOT NULL DEFAULT '',
     tercero_parentesco VARCHAR(60) NOT NULL DEFAULT '',
     tercero_telefono VARCHAR(25) NOT NULL DEFAULT '',
+    tercero_documento VARCHAR(120) NOT NULL DEFAULT '',
+    autorizacion_excepcional_qf BOOLEAN NOT NULL DEFAULT FALSE,
+    motivo_autorizacion_qf VARCHAR(200) NOT NULL DEFAULT '',
     comprobante_hash_sha256 CHAR(64) NOT NULL,
     observaciones TEXT NOT NULL DEFAULT ''
 );
@@ -237,6 +240,19 @@ CREATE TABLE IF NOT EXISTS cesfam_libro_controlado_isp (
     firma_electronica_qf_sha256 CHAR(64) NOT NULL,
     fecha_registro TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Trigger nativo PostgreSQL para garantizar Inmutabilidad del Libro Digital ISP (D.S. 404/405)
+CREATE OR REPLACE FUNCTION fn_prevent_libro_isp_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'VIOLACIÓN D.S. 404/405 ISP: La tabla cesfam_libro_controlado_isp es estrictamente inmutable. Prohibido ejecutar %.', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_libro_isp_append_only ON cesfam_libro_controlado_isp;
+CREATE TRIGGER trg_libro_isp_append_only
+BEFORE UPDATE OR DELETE ON cesfam_libro_controlado_isp
+FOR EACH ROW EXECUTE FUNCTION fn_prevent_libro_isp_mutation();
 
 -- 11. CARROS CLÍNICOS (CARRO DE PARO Y CARRO UNIDOSIS) Y REPOSICIONES
 CREATE TABLE IF NOT EXISTS cesfam_carro_clinico (
@@ -314,7 +330,7 @@ CREATE TABLE IF NOT EXISTS immutable_audit_dag (
     event_uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     actor_user_id BIGINT REFERENCES cesfam_usuario(id) ON DELETE RESTRICT,
-    actor_rut VARCHAR(15) NOT NULL,
+    actor_rut VARCHAR(30) NOT NULL,
     actor_role VARCHAR(30) NOT NULL,
     ip_address INET NOT NULL DEFAULT '127.0.0.1',
     action_type VARCHAR(60) NOT NULL,

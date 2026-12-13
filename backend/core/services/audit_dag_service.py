@@ -3,8 +3,9 @@ Servicio de Trazabilidad Avanzada con Tecnología DAG (Directed Acyclic Graph)
 bajo Norma Sanitaria ALCOA+ del Instituto de Salud Pública (ISP).
 """
 from typing import Any, Dict, Optional
+from django.db import transaction
 from django.utils import timezone
-from ..models import ImmutableAuditDAG, Usuario
+from ..models import ImmutableAuditDAG, Usuario, _DAG_CHAIN_LOCK
 
 
 class AuditDAGService:
@@ -25,31 +26,33 @@ class AuditDAGService:
     ) -> ImmutableAuditDAG:
         """
         Registra un nuevo nodo inmutable en el DAG de auditoría encadenado por SHA-256
-        al registro previo inmediato.
+        al registro previo inmediato bajo bloqueo transaccional serializado.
         """
-        actor_rut = actor_user.rut if actor_user else "SISTEMA-AUTOMATICO"
+        actor_rut = actor_user.rut if actor_user else "SISTEMA"
         actor_role = actor_user.codigo_rol if actor_user else "SYSTEM_DAEMON"
 
-        enriquecido = {
-            **payload,
-            "_alcoa_atribuible_rut": actor_rut,
-            "_alcoa_atribuible_rol": actor_role,
-            "_alcoa_timestamp_iso": timezone.now().isoformat(),
-            "_alcoa_standard": "ISP-CHILE-ALCOA-PLUS",
-        }
+        with _DAG_CHAIN_LOCK:
+            with transaction.atomic():
+                enriquecido = {
+                    **payload,
+                    "_alcoa_atribuible_rut": actor_rut,
+                    "_alcoa_atribuible_rol": actor_role,
+                    "_alcoa_timestamp_iso": timezone.now().isoformat(),
+                    "_alcoa_standard": "ISP-CHILE-ALCOA-PLUS",
+                }
 
-        nodo = ImmutableAuditDAG(
-            actor_user=actor_user,
-            actor_rut=actor_rut,
-            actor_role=actor_role,
-            ip_address=ip_address,
-            action_type=action_type,
-            entity_type=entity_type,
-            entity_id=str(entity_id),
-            payload_json=enriquecido,
-        )
-        nodo.save()
-        return nodo
+                nodo = ImmutableAuditDAG(
+                    actor_user=actor_user,
+                    actor_rut=actor_rut,
+                    actor_role=actor_role,
+                    ip_address=ip_address,
+                    action_type=action_type,
+                    entity_type=entity_type,
+                    entity_id=str(entity_id),
+                    payload_json=enriquecido,
+                )
+                nodo.save()
+                return nodo
 
     @staticmethod
     def verificar_integridad_cadena() -> Dict[str, Any]:

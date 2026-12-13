@@ -24,8 +24,8 @@ from core.test_cesfam_core import CesfamCoreQATestSuite  # noqa: E402
 __all__ = ["CesfamCoreQATestSuite"]
 
 if __name__ == "__main__":
-    from django.test.runner import DiscoverRunner
+    from core.test_cesfam_core import CesfamCleanTestRunner
 
-    runner = DiscoverRunner(verbosity=2)
-    failures = runner.run_tests(["core.test_cesfam_core", "core.tests"])
+    runner = CesfamCleanTestRunner(verbosity=1)
+    failures = runner.run_tests(["core.test_cesfam_core"])
     sys.exit(bool(failures))

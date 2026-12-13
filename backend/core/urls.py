@@ -6,10 +6,14 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    ActaMermaCuarentenaViewSet,
     AlertasStockYVencimientoAPIView,
+    AsistenteIACesfamAPIView,
     AuthLoginJWTAPIView,
+    AuthMeAPIView,
     AuthRefreshJWTAPIView,
     AuthVerifyMFATOTPAPIView,
+    AuthVerifyUnlockAPIView,
     CarroClinicoViewSet,
     CarroParoViewSet,
     CarroUnidosisViewSet,
@@ -29,9 +33,12 @@ from .views import (
     PrediccionDemandaCENABASTAPIView,
     ProgramaSaludViewSet,
     RecetaMedicaViewSet,
+    RegistroCadenaFrioViewSet,
     ReposicionCarroViewSet,
     RolRBACViewSet,
     SecurityGovernanceOverviewAPIView,
+    SystemBackupCESFAMAPIView,
+    SystemConfigCESFAMAPIView,
     UsuarioViewSet,
     ValidateSecureFileUploadAPIView,
     VerifyAuditChainDAGAPIView,
@@ -69,8 +76,10 @@ router.register(r"carro-paro", CarroParoViewSet, basename="carro-paro")
 router.register(r"carro-unidosis", CarroUnidosisViewSet, basename="carro-unidosis")
 router.register(r"reposiciones-carros", ReposicionCarroViewSet, basename="reposicion-carro")
 
-# Módulo 10: Auditoría Inmutable y Trazabilidad DAG
+# Módulo 10: Auditoría Inmutable y Trazabilidad DAG + Control Sanitario QF
 router.register(r"auditoria-dag", ImmutableAuditDAGViewSet, basename="auditoria-dag")
+router.register(r"cadena-frio", RegistroCadenaFrioViewSet, basename="cadena-frio")
+router.register(r"mermas-cuarentena", ActaMermaCuarentenaViewSet, basename="merma-cuarentena")
 
 urlpatterns = [
     path("", include(router.urls)),
@@ -78,6 +87,10 @@ urlpatterns = [
     path("security/auth/login/", AuthLoginJWTAPIView.as_view(), name="security-auth-login"),
     path("security/auth/verify-mfa/", AuthVerifyMFATOTPAPIView.as_view(), name="security-auth-verify-mfa"),
     path("security/auth/refresh/", AuthRefreshJWTAPIView.as_view(), name="security-auth-refresh"),
+    path("security/auth/me/", AuthMeAPIView.as_view(), name="security-auth-me"),
+    path("security/auth/verify-unlock/", AuthVerifyUnlockAPIView.as_view(), name="security-auth-verify-unlock"),
+    path("sistema/configuracion/", SystemConfigCESFAMAPIView.as_view(), name="sistema-configuracion"),
+    path("sistema/respaldos/", SystemBackupCESFAMAPIView.as_view(), name="sistema-respaldos"),
     path("security/verify-audit-chain/", VerifyAuditChainDAGAPIView.as_view(), name="security-verify-audit-chain"),
     path("security/validate-upload/", ValidateSecureFileUploadAPIView.as_view(), name="security-validate-upload"),
     path("security/governance/", SecurityGovernanceOverviewAPIView.as_view(), name="security-governance"),
@@ -103,5 +116,11 @@ urlpatterns = [
         "reportes/exportar-excel/",
         ExportarReporteExcelAPIView.as_view(),
         name="reportes-exportar-excel",
+    ),
+    # Asistente IA Conversacional CESFAM (Gemini API + Motor Local PostgreSQL)
+    path(
+        "asistente-ia/consultar/",
+        AsistenteIACesfamAPIView.as_view(),
+        name="asistente-ia-consultar",
     ),
 ]

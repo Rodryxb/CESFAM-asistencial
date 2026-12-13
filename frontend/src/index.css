@@ -2,18 +2,53 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Tamaño de letra accesible: base mínima 16px; modo "Grande" 19px (todo en rem escala) */
+/* Tamaño de letra accesible mejorado: base 17.5px para legibilidad clara; modo "Grande" 21px */
 html {
-  font-size: 16px;
+  font-size: 17.5px;
 }
 html.fuente-grande {
-  font-size: 19px;
+  font-size: 21px;
 }
 
 body {
   background: #f8fafc;
   color: #0f172a;
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Reglas universales de tipografía legible para todo el proyecto CESFAM */
+.text-xs {
+  font-size: 0.85rem !important; /* ~14.9px en vez de 12px */
+  line-height: 1.35rem !important;
+}
+
+.text-sm {
+  font-size: 0.95rem !important; /* ~16.6px en vez de 14px */
+  line-height: 1.45rem !important;
+}
+
+.text-base {
+  font-size: 1.05rem !important; /* ~18.4px en vez de 16px */
+  line-height: 1.65rem !important;
+}
+
+/* Evitar que etiquetas pequeñas con píxeles arbitrarios queden microscópicas */
+[class*="text-[7px]"],
+[class*="text-[8px]"],
+[class*="text-[9px]"],
+[class*="text-[10px]"] {
+  font-size: 0.825rem !important; /* ~14.4px */
+  line-height: 1.25rem !important;
+}
+
+[class*="text-[11px]"],
+[class*="text-[12px]"] {
+  font-size: 0.875rem !important; /* ~15.3px */
+  line-height: 1.35rem !important;
 }
 
 :focus-visible {
@@ -43,9 +78,10 @@ body {
 }
 
 /* ============================================================================
-   MODO ALTO CONTRASTE INSTITUCIONAL (WCAG AAA - CERO ERRORES DE LEGIBILIDAD)
-   Fondo oscuro uniforme (#090D16 / #000000), textos blancos (#FFFFFF) y
-   acentos amarillos de alta visibilidad (#FFE600).
+   MODO ALTO CONTRASTE INSTITUCIONAL (WCAG AAA - MÁXIMA JERARQUÍA Y LEGIBILIDAD)
+   Fondo oscuro uniforme (#090D16 / #050811), textos de máximo contraste (#FFFFFF),
+   acentos amarillos selectivos (#FACC15 / #FFE600), y diferenciación semántica
+   nítida de estados (verde/rojo) y acciones principales/secundarias.
    ============================================================================ */
 html.alto-contraste body,
 html.alto-contraste #root > div {
@@ -53,7 +89,7 @@ html.alto-contraste #root > div {
   color: #ffffff !important;
 }
 
-/* Topbar, Footer, Hoja Clínica, Tarjetas y Bloques con colores personalizados */
+/* Contenedores, Topbar, Footer, Hoja Clínica y Tarjetas */
 html.alto-contraste header,
 html.alto-contraste footer,
 html.alto-contraste main > div,
@@ -62,86 +98,254 @@ html.alto-contraste .bg-white,
 html.alto-contraste [class*="bg-white/"],
 html.alto-contraste .bg-fondo,
 html.alto-contraste [class*="bg-slate-"],
-html.alto-contraste [class*="bg-sky-"],
-html.alto-contraste [class*="bg-cyan-"],
-html.alto-contraste [class*="bg-purple-"],
 html.alto-contraste [class*="bg-[#"] {
   background-color: #0f1624 !important;
   background-image: none !important;
   color: #ffffff !important;
-  border-color: #ffe600 !important;
+  border-color: #334155 !important; /* Borde oscuro sobrio para no saturar con amarillo */
 }
 
 /* Sidebar izquierdo en alto contraste */
 html.alto-contraste aside {
   background-color: #050811 !important;
-  border-right: 2px solid #ffe600 !important;
+  border-right: 2px solid #334155 !important;
 }
 
 /* Cabeceras de tablas y filas */
 html.alto-contraste thead tr,
 html.alto-contraste thead th {
   background-color: #1e293b !important;
-  color: #ffe600 !important;
-  border-bottom: 2px solid #ffe600 !important;
+  color: #facc15 !important;
+  font-weight: 900 !important;
+  border-bottom: 2px solid #facc15 !important;
 }
 
 html.alto-contraste tbody tr,
 html.alto-contraste tbody td {
   background-color: #090d16 !important;
   color: #ffffff !important;
-  border-color: #475569 !important;
+  border-color: #334155 !important;
 }
 
-/* Tarjetas de estado (Verde / Amarillo / Rojo) en Alto Contraste */
-html.alto-contraste [class*="bg-emerald-"],
-html.alto-contraste [class*="bg-green-"],
-html.alto-contraste [class*="bg-amber-"],
-html.alto-contraste [class*="bg-red-"],
-html.alto-contraste [class*="bg-blue-"],
-html.alto-contraste .bg-minsal,
-html.alto-contraste .bg-minsal-dark,
-html.alto-contraste .bg-minsal-light {
-  background-color: #050811 !important;
-  background-image: none !important;
-  color: #ffe600 !important;
-  border: 2px solid #ffe600 !important;
-}
-
-/* Garantizar que NINGÚN texto quede oscuro sobre fondo negro */
+/* Títulos y encabezados */
 html.alto-contraste h1,
 html.alto-contraste h2,
 html.alto-contraste h3,
-html.alto-contraste h4,
-html.alto-contraste strong {
-  color: #ffe600 !important;
+html.alto-contraste h4 {
+  color: #facc15 !important;
 }
 
+/* Textos base legibles */
 html.alto-contraste p,
-html.alto-contraste span,
 html.alto-contraste li,
 html.alto-contraste dt,
 html.alto-contraste dd,
-html.alto-contraste label,
-html.alto-contraste [class*="text-slate"],
-html.alto-contraste [class*="text-minsal"],
-html.alto-contraste [class*="text-[#"],
-html.alto-contraste [class*="text-emerald-"],
-html.alto-contraste [class*="text-green-"],
-html.alto-contraste [class*="text-amber-"],
-html.alto-contraste [class*="text-red-"],
-html.alto-contraste [class*="text-sky-"],
-html.alto-contraste [class*="text-purple-"],
-html.alto-contraste [class*="text-cyan-"] {
+html.alto-contraste label {
   color: #ffffff !important;
 }
 
-/* Excepción para botones amarillos activos que deben tener texto negro para contrastar */
-html.alto-contraste .bg-yellow-300,
-html.alto-contraste .bg-yellow-300 span {
-  background-color: #ffe600 !important;
+/* ============================================================================
+   1. JERARQUÍA DE PESTAÑAS (TABS) EN ALTO CONTRASTE
+   ============================================================================ */
+/* Pestaña Activa: Oro vivo con texto negro azabache (Impacto visual indiscutible) */
+html.alto-contraste .tab-activa-alto-contraste,
+html.alto-contraste button.tab-activa-alto-contraste {
+  background-color: #facc15 !important;
   color: #000000 !important;
-  border-color: #ffffff !important;
+  font-weight: 900 !important;
+  border: 2px solid #ffffff !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.45) !important;
+}
+html.alto-contraste .tab-activa-alto-contraste span,
+html.alto-contraste .tab-activa-alto-contraste svg {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+
+/* Pestaña Inactiva: Fondo oscuro con texto gris pizarra legible (sin competir) */
+html.alto-contraste .tab-inactiva-alto-contraste,
+html.alto-contraste button.tab-inactiva-alto-contraste {
+  background-color: #0f172a !important;
+  color: #94a3b8 !important;
+  font-weight: 700 !important;
+  border: 1.5px solid #334155 !important;
+}
+html.alto-contraste .tab-inactiva-alto-contraste span,
+html.alto-contraste .tab-inactiva-alto-contraste svg {
+  color: #94a3b8 !important;
+  stroke: #94a3b8 !important;
+}
+html.alto-contraste .tab-inactiva-alto-contraste:hover {
+  background-color: #1e293b !important;
+  color: #ffffff !important;
+  border-color: #64748b !important;
+}
+html.alto-contraste .tab-inactiva-alto-contraste:hover span,
+html.alto-contraste .tab-inactiva-alto-contraste:hover svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+
+/* ============================================================================
+   2. JERARQUÍA DE BOTONES Y ACCIONES (SIN BORDE AMARILLO UNIFORME)
+   ============================================================================ */
+
+/* Botón Principal ("+ Crear Funcionario", "Guardar Cambios"): Oro vivo con texto negro */
+html.alto-contraste .btn-accion-principal,
+html.alto-contraste .btn-crear-funcionario,
+html.alto-contraste button.btn-crear-funcionario,
+html.alto-contraste .btn-primary {
+  background-color: #facc15 !important;
+  color: #000000 !important;
+  font-weight: 900 !important;
+  border: 2px solid #ffffff !important;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.4) !important;
+}
+html.alto-contraste .btn-accion-principal *,
+html.alto-contraste .btn-crear-funcionario *,
+html.alto-contraste .btn-primary * {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+html.alto-contraste .btn-accion-principal:hover,
+html.alto-contraste .btn-crear-funcionario:hover {
+  background-color: #fde047 !important;
+  color: #000000 !important;
+}
+
+/* Acción Secundaria ("Editar / Rol"): Fondo pizarra oscuro con borde y acento dorado nítido */
+html.alto-contraste .btn-accion-secundaria,
+html.alto-contraste button.btn-accion-secundaria {
+  background-color: #1e293b !important;
+  color: #facc15 !important;
+  font-weight: 800 !important;
+  border: 1.5px solid #facc15 !important;
+}
+html.alto-contraste .btn-accion-secundaria *,
+html.alto-contraste button.btn-accion-secundaria * {
+  color: #facc15 !important;
+  stroke: #facc15 !important;
+}
+html.alto-contraste .btn-accion-secundaria:hover {
+  background-color: #334155 !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .btn-accion-secundaria:hover * {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+
+/* Acción Neutra / Alternar Estado ("Desactivar" / "Activar"): Fondo discreto y borde gris */
+html.alto-contraste .btn-accion-neutra,
+html.alto-contraste button.btn-accion-neutra {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  font-weight: 700 !important;
+  border: 1.5px solid #475569 !important;
+}
+html.alto-contraste .btn-accion-neutra:hover {
+  background-color: #1e293b !important;
+  border-color: #94a3b8 !important;
+  color: #ffffff !important;
+}
+
+/* Acción de Peligro / Eliminar: Rojo brillante de advertencia */
+html.alto-contraste .btn-accion-peligro,
+html.alto-contraste button.btn-accion-peligro {
+  background-color: #450a0a !important;
+  color: #fca5a5 !important;
+  border: 1.5px solid #ef4444 !important;
+}
+html.alto-contraste .btn-accion-peligro svg,
+html.alto-contraste button.btn-accion-peligro svg {
+  color: #fca5a5 !important;
+  stroke: #fca5a5 !important;
+}
+html.alto-contraste .btn-accion-peligro:hover {
+  background-color: #7f1d1d !important;
+  color: #ffffff !important;
+  border-color: #f87171 !important;
+}
+
+/* ============================================================================
+   3. ESTADOS DISTINGUIBLES (ACTIVO VS INACTIVO SOBRE FONDO OSCURO)
+   ============================================================================ */
+
+/* Estado Activo: Fondo verde bosque oscuro, borde esmeralda brillante y texto verde luminoso */
+html.alto-contraste .badge-estado-activo {
+  background-color: #064e3b !important;
+  border: 2px solid #22c55e !important;
+  color: #86efac !important;
+  font-weight: 800 !important;
+}
+html.alto-contraste .badge-estado-activo span,
+html.alto-contraste .badge-estado-activo svg {
+  color: #86efac !important;
+  stroke: #86efac !important;
+}
+
+/* Estado Inactivo: Fondo rojo oscuro, borde carmesí brillante y texto rosado/rojo claro */
+html.alto-contraste .badge-estado-inactivo {
+  background-color: #450a0a !important;
+  border: 2px solid #ef4444 !important;
+  color: #fca5a5 !important;
+  font-weight: 800 !important;
+}
+html.alto-contraste .badge-estado-inactivo span,
+html.alto-contraste .badge-estado-inactivo svg {
+  color: #fca5a5 !important;
+  stroke: #fca5a5 !important;
+}
+
+/* ============================================================================
+   4. ROLES INSTITUCIONALES EN ALTO CONTRASTE (CADA UNO CON SU IDENTIDAD)
+   ============================================================================ */
+html.alto-contraste .badge-rol-admin {
+  background-color: #2e1065 !important;
+  border: 1.5px solid #a855f7 !important;
+  color: #e9d5ff !important;
+  font-weight: 800 !important;
+}
+html.alto-contraste .badge-rol-admin span,
+html.alto-contraste .badge-rol-admin svg {
+  color: #e9d5ff !important;
+  stroke: #e9d5ff !important;
+}
+
+html.alto-contraste .badge-rol-qf {
+  background-color: #134e4a !important;
+  border: 1.5px solid #2dd4bf !important;
+  color: #ccfbf1 !important;
+  font-weight: 800 !important;
+}
+html.alto-contraste .badge-rol-qf span,
+html.alto-contraste .badge-rol-qf svg {
+  color: #ccfbf1 !important;
+  stroke: #ccfbf1 !important;
+}
+
+html.alto-contraste .badge-rol-tecnico {
+  background-color: #172554 !important;
+  border: 1.5px solid #60a5fa !important;
+  color: #dbeafe !important;
+  font-weight: 800 !important;
+}
+html.alto-contraste .badge-rol-tecnico span,
+html.alto-contraste .badge-rol-tecnico svg {
+  color: #dbeafe !important;
+  stroke: #dbeafe !important;
+}
+
+html.alto-contraste .badge-rol-clinico {
+  background-color: #312e81 !important;
+  border: 1.5px solid #818cf8 !important;
+  color: #e0e7ff !important;
+  font-weight: 800 !important;
+}
+html.alto-contraste .badge-rol-clinico span,
+html.alto-contraste .badge-rol-clinico svg {
+  color: #e0e7ff !important;
+  stroke: #e0e7ff !important;
 }
 
 /* Inputs, Selects y Textareas en Alto Contraste */
@@ -150,24 +354,24 @@ html.alto-contraste select,
 html.alto-contraste textarea,
 html.alto-contraste .input {
   background-color: #000000 !important;
-  color: #ffe600 !important;
-  border: 2px solid #ffe600 !important;
+  color: #ffffff !important;
+  border: 2px solid #64748b !important;
 }
-
+html.alto-contraste input:focus,
+html.alto-contraste select:focus,
+html.alto-contraste textarea:focus {
+  border-color: #facc15 !important;
+  box-shadow: 0 0 0 2px #facc15 !important;
+}
 html.alto-contraste input::placeholder,
 html.alto-contraste textarea::placeholder {
-  color: #cbd5e1 !important;
+  color: #94a3b8 !important;
 }
 
 /* Barras del gráfico semanal visibles en alto contraste */
 html.alto-contraste [role="img"] div[style*="height"] {
-  background: #ffe600 !important;
+  background: #facc15 !important;
   border: 1px solid #ffffff !important;
-}
-
-/* Botones en Alto Contraste */
-html.alto-contraste button {
-  border-color: #ffe600 !important;
 }
 
 /* ============================================================================
@@ -255,4 +459,183 @@ html.alto-contraste button {
     border: 1px solid #333333 !important;
     padding: 4px 6px !important;
   }
+}
+
+/* ============================================================================
+   SIDEBAR FIJO INSTITUCIONAL: BARRA DE DESPLAZAMIENTO DISCRETA
+   ============================================================================ */
+aside nav::-webkit-scrollbar {
+  width: 5px;
+}
+aside nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+aside nav::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+}
+aside nav::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* ============================================================================
+   TARJETAS DE MÓDULOS EN VISTA "INICIO" (MODO ALTO CONTRASTE)
+   ============================================================================ */
+html.alto-contraste .inicio-modulo-card {
+  background-color: #0f1624 !important;
+  border: 2px solid #475569 !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .inicio-modulo-card:hover,
+html.alto-contraste .inicio-modulo-card:focus-visible {
+  background-color: #162033 !important;
+  border-color: #facc15 !important;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35) !important;
+}
+html.alto-contraste .inicio-modulo-icon {
+  background-color: #1e293b !important;
+  border: 1.5px solid #facc15 !important;
+  color: #facc15 !important;
+}
+html.alto-contraste .inicio-modulo-icon svg {
+  color: #facc15 !important;
+  stroke: #facc15 !important;
+}
+html.alto-contraste .inicio-modulo-link {
+  background-color: #1e293b !important;
+  border: 1.5px solid #facc15 !important;
+  color: #facc15 !important;
+}
+html.alto-contraste .inicio-modulo-link * {
+  color: #facc15 !important;
+  stroke: #facc15 !important;
+}
+html.alto-contraste .inicio-modulo-card:hover .inicio-modulo-link,
+html.alto-contraste .inicio-modulo-card:focus-visible .inicio-modulo-link {
+  background-color: #facc15 !important;
+  border-color: #ffffff !important;
+  color: #000000 !important;
+}
+html.alto-contraste .inicio-modulo-card:hover .inicio-modulo-link *,
+html.alto-contraste .inicio-modulo-card:focus-visible .inicio-modulo-link * {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+
+/* ============================================================================
+   ASISTENTE IA FARMACÉUTICO EN VISTA "INICIO" (MODO ALTO CONTRASTE)
+   ============================================================================ */
+html.alto-contraste .asistente-ia-banner,
+html.alto-contraste .asistente-ia-modal {
+  background-color: #0f1624 !important;
+  border: 2px solid #facc15 !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .asistente-ia-chip {
+  background-color: #1e293b !important;
+  border: 1.5px solid #facc15 !important;
+  color: #facc15 !important;
+}
+html.alto-contraste .asistente-ia-msg-user {
+  background-color: #facc15 !important;
+  color: #000000 !important;
+}
+html.alto-contraste .asistente-ia-msg-user p {
+  color: #000000 !important;
+}
+html.alto-contraste .asistente-ia-msg-bot {
+  background-color: #1e293b !important;
+  border: 1.5px solid #475569 !important;
+  color: #ffffff !important;
+}
+
+/* ============================================================================
+   DESCARGA RÁPIDA DE REGISTROS EN VISTA "INICIO" (MODO ALTO CONTRASTE)
+   ============================================================================ */
+html.alto-contraste .inicio-descargas-section,
+html.alto-contraste .inicio-descarga-card {
+  background-color: #0f1624 !important;
+  border: 1.5px solid #64748b !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .inicio-descarga-card:hover {
+  border-color: #facc15 !important;
+}
+html.alto-contraste .inicio-btn-pdf {
+  background-color: #1e293b !important;
+  border: 1.5px solid #f87171 !important;
+  color: #fecaca !important;
+}
+html.alto-contraste .inicio-btn-pdf svg,
+html.alto-contraste .inicio-btn-pdf span {
+  color: #fecaca !important;
+  stroke: #fecaca !important;
+}
+html.alto-contraste .inicio-btn-pdf:hover {
+  background-color: #facc15 !important;
+  border-color: #ffffff !important;
+  color: #000000 !important;
+}
+html.alto-contraste .inicio-btn-pdf:hover svg,
+html.alto-contraste .inicio-btn-pdf:hover span {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+html.alto-contraste .inicio-btn-excel {
+  background-color: #1e293b !important;
+  border: 1.5px solid #34d399 !important;
+  color: #a7f3d0 !important;
+}
+html.alto-contraste .inicio-btn-excel svg,
+html.alto-contraste .inicio-btn-excel span {
+  color: #a7f3d0 !important;
+  stroke: #a7f3d0 !important;
+}
+html.alto-contraste .inicio-btn-excel:hover {
+  background-color: #34d399 !important;
+  border-color: #ffffff !important;
+  color: #000000 !important;
+}
+html.alto-contraste .inicio-btn-excel:hover svg,
+html.alto-contraste .inicio-btn-excel:hover span {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+html.alto-contraste .inicio-btn-zip {
+  background-color: #facc15 !important;
+  border: 1.5px solid #ffffff !important;
+  color: #000000 !important;
+}
+html.alto-contraste .inicio-btn-zip * {
+  color: #000000 !important;
+  stroke: #000000 !important;
+}
+html.alto-contraste .inicio-live-badge {
+  background-color: #1e293b !important;
+  border: 1.5px solid #facc15 !important;
+  color: #facc15 !important;
+}
+html.alto-contraste .buscador-global-modal {
+  background-color: #0f1624 !important;
+  border: 2px solid #facc15 !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .dispensacion-card {
+  background-color: #0f1624 !important;
+  border: 1.5px solid #64748b !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .panel-notificaciones-popover {
+  background-color: #0f1624 !important;
+  border: 2px solid #facc15 !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .btn-cerrar-sesion {
+  background-color: #dc2626 !important;
+  border: 2px solid #ffffff !important;
+  color: #ffffff !important;
+}
+html.alto-contraste .btn-cerrar-sesion * {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
 }

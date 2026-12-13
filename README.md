@@ -51,6 +51,9 @@ python manage.py migrate
 # 2. Poblar semilla institucional CESFAM (Medicamentos reales, lotes Verde/Amarillo/Rojo, Pacientes GES/Crónicos)
 python seed_cesfam.py
 
-# 3. Ejecutar suite completa de pruebas unitarias e integrales
-python manage.py test -v 2
+# 3. Ejecutar suite completa de pruebas unitarias e integrales (24 pruebas)
+python manage.py test core
+
+# 4. Ejecutar respaldo periódico verificado con SHA-256 (RNF Disponibilidad)
+python manage.py backup_cesfam
 ```

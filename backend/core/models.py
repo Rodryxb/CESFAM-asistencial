@@ -16,15 +16,19 @@ CERO ventas comerciales, CERO POS, CERO boletas/facturas, CERO Isapres, CERO pre
 
 import hashlib
 import json
+import threading
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth.models import AbstractUser
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import CheckConstraint, F, Q, UniqueConstraint
 from django.utils import timezone
+
+_DAG_CHAIN_LOCK = threading.RLock()
 
 from .validators import (
     cifrar_dato_sensible_ley19628,
@@ -51,8 +55,7 @@ class RolRBAC(models.Model):
         CLINICO = "CLINICO", "Personal Clínico (Médico / Enfermero)"
 
     codigo = models.CharField(
-        max_length=20,
-        choices=CodigoRol.choices,
+        max_length=50,
         unique=True,
         verbose_name="Código de Rol RBAC",
     )
@@ -121,6 +124,16 @@ class Usuario(AbstractUser):
         default="CESFAM Dr. Salvador Allende",
         verbose_name="Establecimiento de Salud APS",
     )
+    fecha_nacimiento = models.DateField(
+        null=True,
+        blank=True,
+        verbose_name="Fecha de Nacimiento",
+    )
+    foto_perfil = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Foto de Perfil (URL o Base64)",
+    )
 
     class Meta:
         db_table = "cesfam_usuario"
@@ -138,6 +151,10 @@ class Usuario(AbstractUser):
             validar_rut_chileno(self.rut)
             self.rut = normalizar_rut_chileno(self.rut)
         super().save(*args, **kwargs)
+
+    @property
+    def nombre_completo(self) -> str:
+        return f"{self.first_name} {self.last_name}".strip() or self.username
 
     @property
     def codigo_rol(self) -> str:
@@ -936,6 +953,22 @@ class Dispensacion(models.Model):
         blank=True,
         verbose_name="Teléfono del Tercero Autorizado",
     )
+    tercero_documento = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        verbose_name="Documento de Acreditación del Tercero (Ley N° 20.584)",
+    )
+    autorizacion_excepcional_qf = models.BooleanField(
+        default=False,
+        verbose_name="Autorización Excepcional Q.F. por Retiro Anticipado",
+    )
+    motivo_autorizacion_qf = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        verbose_name="Justificación Clínica de Retiro Anticipado Q.F.",
+    )
 
     comprobante_hash_sha256 = models.CharField(
         max_length=64,
@@ -1025,6 +1058,20 @@ class LibroControladoISP(models.Model):
         db_table = "cesfam_libro_controlado_isp"
         verbose_name = "Asiento Libro Digital de Controlados ISP"
         verbose_name_plural = "Libro Digital de Controlados ISP (D.S. 404/405)"
+        ordering = ["-fecha_registro", "-id"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise PermissionDenied(
+                "VIOLACIÓN D.S. 404/405 ISP: Los asientos del Libro Digital de Controlados son inmutables "
+                "y no pueden ser alterados tras su firma electrónica."
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionDenied(
+            "VIOLACIÓN D.S. 404/405 ISP: Prohibido eliminar asientos del Libro Digital de Controlados."
+        )
 
     def __str__(self) -> str:
         return f"ISP {self.folio_libro_isp} - {self.medicamento.nombre_generico} ({self.tipo_controlado})"
@@ -1346,7 +1393,7 @@ class ImmutableAuditDAG(models.Model):
         related_name="eventos_auditoria_dag",
     )
     actor_rut = models.CharField(
-        max_length=15,
+        max_length=30,
         editable=False,
         db_index=True,
         verbose_name="RUT del Actor Responsable (Atribuible)",
@@ -1444,32 +1491,34 @@ class ImmutableAuditDAG(models.Model):
                 "y no pueden ser alterados una vez persistidos."
             )
 
-        if not self.timestamp:
-            self.timestamp = timezone.now()
+        with _DAG_CHAIN_LOCK:
+            with transaction.atomic():
+                if not self.timestamp:
+                    self.timestamp = timezone.now()
 
-        ultimo_nodo = ImmutableAuditDAG.objects.order_by("-id").first()
-        self.previous_hash = ultimo_nodo.current_hash if ultimo_nodo else self.GENESIS_HASH
+                ultimo_nodo = ImmutableAuditDAG.objects.select_for_update().order_by("-id").first()
+                self.previous_hash = ultimo_nodo.current_hash if ultimo_nodo else self.GENESIS_HASH
 
-        timestamp_iso = self.timestamp.isoformat()
-        if isinstance(self.payload_json, dict) and "_alcoa_timestamp_iso" not in self.payload_json:
-            self.payload_json = {
-                **self.payload_json,
-                "_alcoa_timestamp_iso": timestamp_iso,
-                "_alcoa_standard": "ISP-CHILE-ALCOA-PLUS",
-            }
+                timestamp_iso = self.timestamp.isoformat()
+                if isinstance(self.payload_json, dict) and "_alcoa_timestamp_iso" not in self.payload_json:
+                    self.payload_json = {
+                        **self.payload_json,
+                        "_alcoa_timestamp_iso": timestamp_iso,
+                        "_alcoa_standard": "ISP-CHILE-ALCOA-PLUS",
+                    }
 
-        self.current_hash = self.calcular_hash_sha256(
-            event_uuid=str(self.event_uuid),
-            timestamp_iso=self.payload_json.get("_alcoa_timestamp_iso", timestamp_iso),
-            actor_rut=self.actor_rut,
-            actor_role=self.actor_role,
-            action_type=self.action_type,
-            entity_type=self.entity_type,
-            entity_id=str(self.entity_id),
-            payload_json=self.payload_json,
-            previous_hash=self.previous_hash,
-        )
-        super().save(*args, **kwargs)
+                self.current_hash = self.calcular_hash_sha256(
+                    event_uuid=str(self.event_uuid),
+                    timestamp_iso=self.payload_json.get("_alcoa_timestamp_iso", timestamp_iso),
+                    actor_rut=self.actor_rut,
+                    actor_role=self.actor_role,
+                    action_type=self.action_type,
+                    entity_type=self.entity_type,
+                    entity_id=str(self.entity_id),
+                    payload_json=self.payload_json,
+                    previous_hash=self.previous_hash,
+                )
+                super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise PermissionDenied(
@@ -1573,3 +1622,121 @@ class HL7FHIRValidationLog(models.Model):
             f"FHIR-R4 {self.transaction_uuid} | Paciente {self.paciente.rut} | "
             f"FONASA {self.tramo_fonasa_confirmado} [{self.estado_validacion}]"
         )
+
+
+class RegistroCadenaFrio(models.Model):
+    """
+    Bitácora oficial de control térmico de Cadena de Frío (2,0 °C a 8,0 °C) para insulinas,
+    vacunas y biológicos CENABAST en el CESFAM.
+    """
+
+    codigo_registro = models.CharField(
+        max_length=40,
+        unique=True,
+        verbose_name="Código de Registro Térmico",
+    )
+    fecha = models.DateField(default=timezone.localdate, db_index=True)
+    turno = models.CharField(max_length=40, default="Mañana (08:30 hrs)")
+    refrigerador = models.CharField(max_length=150)
+    temperatura_c = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        verbose_name="Temperatura Registrada (°C)",
+    )
+    en_rango_optimo = models.BooleanField(default=True, db_index=True)
+    responsable = models.ForeignKey(
+        Usuario,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="controles_cadena_frio",
+    )
+    responsable_nombre = models.CharField(max_length=150)
+    observaciones = models.TextField(blank=True, default="")
+    fecha_registro = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = "registro_cadena_frio"
+        verbose_name = "Registro de Cadena de Frío"
+        verbose_name_plural = "Registros de Cadena de Frío"
+        ordering = ["-fecha", "-fecha_registro"]
+
+    def save(self, *args, **kwargs):
+        if not self.codigo_registro:
+            self.codigo_registro = f"FRIO-{timezone.localtime().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"[:40]
+        temp_dec = Decimal(str(self.temperatura_c))
+        self.en_rango_optimo = Decimal("2.0") <= temp_dec <= Decimal("8.0")
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.codigo_registro} | {self.refrigerador} ({self.temperatura_c}°C)"
+
+
+class ActaMermaCuarentena(models.Model):
+    """
+    Registro sanitario oficial de mermas, bajas por vencimiento/quiebre térmico, cuarentena
+    bajo llave Q.F. y actas de destrucción ante el ISP.
+    """
+
+    class EstadoMerma(models.TextChoices):
+        EN_CUARENTENA = "EN_CUARENTENA", "En Cuarentena (Bajo Llave Q.F.)"
+        DESTRUIDO_ISP = "DESTRUIDO_ISP", "Destruido con Acta ISP"
+
+    codigo_merma = models.CharField(max_length=40, unique=True)
+    folio_acta = models.CharField(max_length=50, unique=True)
+    medicamento = models.ForeignKey(
+        Medicamento,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="actas_merma",
+    )
+    medicamento_nombre = models.CharField(max_length=180)
+    lote = models.ForeignKey(
+        Lote,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="actas_merma",
+    )
+    numero_lote = models.CharField(max_length=60)
+    cantidad = models.PositiveIntegerField()
+    motivo = models.CharField(max_length=120)
+    estado = models.CharField(
+        max_length=25,
+        choices=EstadoMerma.choices,
+        default=EstadoMerma.EN_CUARENTENA,
+        db_index=True,
+    )
+    responsable_qf = models.ForeignKey(
+        Usuario,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="actas_merma_emitidas",
+    )
+    responsable_nombre = models.CharField(max_length=150)
+    observaciones = models.TextField(blank=True, default="")
+    fecha_registro = models.DateTimeField(default=timezone.now, db_index=True)
+    fecha_destruccion = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "acta_merma_cuarentena"
+        verbose_name = "Acta de Merma y Cuarentena ISP"
+        verbose_name_plural = "Actas de Mermas y Cuarentena ISP"
+        ordering = ["-fecha_registro"]
+        constraints = [
+            CheckConstraint(condition=Q(cantidad__gt=0), name="chk_merma_cantidad_positiva"),
+        ]
+
+    def save(self, *args, **kwargs):
+        sufijo = uuid.uuid4().hex[:4].upper()
+        anio = timezone.localtime().year
+        if not self.codigo_merma:
+            self.codigo_merma = f"MERMA-{anio}-{sufijo}"[:40]
+        if not self.folio_acta:
+            self.folio_acta = f"ACTA-ISP-{sufijo}-{anio}"[:50]
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.folio_acta} | {self.medicamento_nombre} ({self.cantidad} u.) [{self.estado}]"

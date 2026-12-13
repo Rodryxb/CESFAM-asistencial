@@ -24,12 +24,20 @@ class CESFAMSecurityAndAuditDAGMiddleware:
         "/api/v1/roles/",
         "/api/recetas/",
         "/api/v1/recetas/",
+        "/api/dispensaciones/",
+        "/api/v1/dispensaciones/",
         "/api/lotes/",
         "/api/v1/lotes/",
+        "/api/alertas/",
+        "/api/v1/alertas/",
+        "/api/carros-clinicos/",
+        "/api/v1/carros-clinicos/",
         "/api/carro-paro/",
         "/api/v1/carro-paro/",
         "/api/carro-unidosis/",
         "/api/v1/carro-unidosis/",
+        "/api/reposiciones-carros/",
+        "/api/v1/reposiciones-carros/",
     )
 
     def __init__(self, get_response):
