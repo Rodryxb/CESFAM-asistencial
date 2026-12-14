@@ -5,6 +5,7 @@ Farmacia Asistencial CESFAM (Criterios 2.1.4.8, 2.1.4.9, 2.1.5.10, 2.1.5.11, 2.1
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from seed_cesfam import ejecutar_semilla_cesfam, rut_valido
@@ -627,7 +628,11 @@ class CesfamArquitecturaYSeguridadTests(TestCase):
 
         # 6. Persistir Devolución de Sobrantes Unidosis (DEV-UNI-*) e incrementar stock_bodega
         lote_objetivo = (
-            Lote.objects.filter(medicamento=losartan)
+            Lote.objects.filter(
+                medicamento=losartan,
+                estado_lote=Lote.EstadoLote.DISPONIBLE,
+                fecha_vencimiento__gt=timezone.localdate(),
+            )
             .order_by("fecha_vencimiento", "id")
             .first()
         )

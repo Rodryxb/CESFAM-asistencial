@@ -49,10 +49,10 @@ class RolRBAC(models.Model):
     """
 
     class CodigoRol(models.TextChoices):
-        ADMIN = "ADMIN", "Administrador del Sistema"
-        QF = "QF", "Químico Farmacéutico (Director Técnico)"
-        TECNICO = "TECNICO", "Técnico en Farmacia (TENS)"
-        CLINICO = "CLINICO", "Personal Clínico (Médico / Enfermero)"
+        ADMIN = "ADMIN", "Coordinador de Laboratorio / Administrador"
+        QF = "QF", "Docente Químico Farmacéutico (Evaluador)"
+        TECNICO = "TECNICO", "Estudiante / Practicante de Farmacia"
+        CLINICO = "CLINICO", "Docente / Alumno Prescriptor"
 
     codigo = models.CharField(
         max_length=50,
@@ -121,8 +121,8 @@ class Usuario(AbstractUser):
     )
     establecimiento = models.CharField(
         max_length=120,
-        default="CESFAM Dr. Salvador Allende",
-        verbose_name="Establecimiento de Salud APS",
+        default="Farmacia Asistencial Universitaria",
+        verbose_name="Establecimiento / Salón de Práctica",
     )
     fecha_nacimiento = models.DateField(
         null=True,
@@ -178,16 +178,20 @@ class Paciente(models.Model):
     """
 
     class TramoFonasa(models.TextChoices):
-        TRAMO_A = "A", "FONASA Tramo A (Carente de recursos / Gratuidad Total)"
-        TRAMO_B = "B", "FONASA Tramo B (Ingreso menor o igual al IMM / Gratuidad APS)"
-        TRAMO_C = "C", "FONASA Tramo C (Gratuidad total en APS / Copago Cero)"
-        TRAMO_D = "D", "FONASA Tramo D (Gratuidad total en APS / Copago Cero)"
+        TRAMO_A = "A", "FONASA Tramo A (Caso Simulado / Gratuidad)"
+        TRAMO_B = "B", "FONASA Tramo B (Caso Simulado / Gratuidad)"
+        TRAMO_C = "C", "FONASA Tramo C (Caso Simulado)"
+        TRAMO_D = "D", "FONASA Tramo D (Caso Simulado)"
+        PARTICULAR = "P", "Particular / Comunidad Universitaria"
+        ISAPRE = "I", "ISAPRE / Convenio (Caso Simulado)"
+        NO_APLICA = "NA", "No Aplica / Paciente Simulado"
 
     class SectorCesfam(models.TextChoices):
-        SECTOR_AZUL = "SECTOR_AZUL", "Sector Azul (Equipo de Cabecera 1)"
-        SECTOR_VERDE = "SECTOR_VERDE", "Sector Verde (Equipo de Cabecera 2)"
-        SECTOR_ROJO = "SECTOR_ROJO", "Sector Rojo (Equipo de Cabecera 3)"
-        SECTOR_AMARILLO = "SECTOR_AMARILLO", "Sector Amarillo (Equipo de Cabecera 4)"
+        SALON_PRACTICA = "SALON_PRACTICA", "Salón de Práctica Universitario"
+        SECTOR_AZUL = "SECTOR_AZUL", "Sector Azul (Caso Simulado 1)"
+        SECTOR_VERDE = "SECTOR_VERDE", "Sector Verde (Caso Simulado 2)"
+        SECTOR_ROJO = "SECTOR_ROJO", "Sector Rojo (Caso Simulado 3)"
+        SECTOR_AMARILLO = "SECTOR_AMARILLO", "Sector Amarillo (Caso Simulado 4)"
 
     class SexoBiologico(models.TextChoices):
         FEMENINO = "F", "Femenino"
@@ -214,14 +218,16 @@ class Paciente(models.Model):
     sector_cesfam = models.CharField(
         max_length=25,
         choices=SectorCesfam.choices,
-        default=SectorCesfam.SECTOR_AZUL,
-        verbose_name="Sector Territorial CESFAM",
+        default=SectorCesfam.SALON_PRACTICA,
+        blank=True,
+        verbose_name="Área / Salón de Práctica (Opcional)",
     )
     tramo_fonasa = models.CharField(
         max_length=2,
         choices=TramoFonasa.choices,
-        default=TramoFonasa.TRAMO_B,
-        verbose_name="Tramo FONASA Validado",
+        default=TramoFonasa.NO_APLICA,
+        blank=True,
+        verbose_name="Previsión / Cobertura (Opcional)",
     )
     patologias_declaradas = models.TextField(
         blank=True,
@@ -381,7 +387,8 @@ class Medicamento(models.Model):
         max_length=30,
         unique=True,
         db_index=True,
-        verbose_name="Código Nacional CENABAST",
+        blank=True,
+        verbose_name="Código de Catálogo / Referencia",
     )
     codigo_atc = models.CharField(
         max_length=20,
@@ -469,6 +476,11 @@ class Medicamento(models.Model):
                 name="chk_medicamento_umbrales_stock_coherentes",
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self.codigo_cenabast:
+            self.codigo_cenabast = f"FARMA-{uuid.uuid4().hex[:8].upper()}"
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         ctrl = f" [CONTROLADO: {self.tipo_controlado}]" if self.es_controlado else ""
@@ -629,12 +641,13 @@ class Lote(models.Model):
     )
     guia_despacho_cenabast = models.CharField(
         max_length=50,
-        default="GD-CENABAST-2026",
-        verbose_name="Guía de Abastecimiento CENABAST",
+        default="",
+        blank=True,
+        verbose_name="Guía / Documento de Ingreso (Opcional)",
     )
     observaciones_qf = models.TextField(
         blank=True,
-        verbose_name="Observaciones Técnicas del Q.F.",
+        verbose_name="Observaciones Técnicas del Docente Q.F.",
     )
 
     class Meta:

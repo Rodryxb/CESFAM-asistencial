@@ -6,9 +6,13 @@ import { Inicio } from "./pages/Inicio";
 import { Login } from "./pages/Login";
 import { clearSession, getLoggedUser } from "./services/cesfamApi";
 import { CodigoRolRBAC, UsuarioCESFAM } from "./types/cesfam";
+import { registrarEventoAuditoriaLocal } from "./utils/auditoriaLocal";
 
 const Administracion = lazy(() =>
   import("./pages/Administracion").then((m) => ({ default: m.Administracion }))
+);
+const Auditoria = lazy(() =>
+  import("./pages/Auditoria").then((m) => ({ default: m.Auditoria }))
 );
 const CarrosClinicos = lazy(() =>
   import("./pages/CarrosClinicos").then((m) => ({ default: m.CarrosClinicos }))
@@ -51,6 +55,7 @@ const TODAS_LAS_VISTAS: Vista[] = [
   "reportes_stock",
   "productos",
   "registros",
+  "auditoria",
   "qf",
   "admin",
 ];
@@ -168,6 +173,29 @@ export const App: React.FC = () => {
 
   const handleLoginSuccess = (usr: UsuarioCESFAM) => {
     setUsuarioAutenticado(usr);
+    const rolNombre =
+      usr.codigo_rol === "ADMIN"
+        ? "Coordinador de Laboratorio"
+        : usr.codigo_rol === "QF"
+        ? "Docente Químico Farmacéutico"
+        : usr.codigo_rol === "TECNICO"
+        ? "Estudiante / Practicante"
+        : "Docente / Alumno Prescriptor";
+    const emailUsr = usr.email || `${(usr.username || "usuario").toLowerCase()}@farmacia.u.cl`;
+    registrarEventoAuditoriaLocal({
+      operacion: "Inicio de Sesión Exitoso",
+      registroAfectado: `Sesión RBAC (${rolNombre}) · ${emailUsr} · RUT ${usr.rut}`,
+      entidad: "UsuarioCESFAM",
+      rolOverride: (["ADMIN", "QF", "TECNICO", "CLINICO"].includes(usr.codigo_rol)
+        ? usr.codigo_rol
+        : "QF") as CodigoRolRBAC,
+      detalle: {
+        correo: emailUsr,
+        rut: usr.rut,
+        nombre_completo: usr.nombre_completo || usr.username,
+        rol: usr.codigo_rol,
+      },
+    });
     if (["ADMIN", "QF", "TECNICO", "CLINICO"].includes(usr.codigo_rol)) {
       const rolLogin = usr.codigo_rol as CodigoRolRBAC;
       setRol(rolLogin);
@@ -223,10 +251,11 @@ export const App: React.FC = () => {
         )}
         {vistaSegura === "programas" && <ProgramasSalud rol={rol} avisar={avisar} />}
         {vistaSegura === "inventario" && <InventarioGeneral rol={rol} avisar={avisar} />}
-        {vistaSegura === "carros" && <CarrosClinicos avisar={avisar} />}
+        {vistaSegura === "carros" && <CarrosClinicos rol={rol} avisar={avisar} />}
         {vistaSegura === "reportes_stock" && <ReporteSolicitudStock avisar={avisar} />}
         {vistaSegura === "productos" && <ProductosRecetar rol={rol} setRol={setRol} avisar={avisar} />}
         {vistaSegura === "registros" && <Registros avisar={avisar} />}
+        {vistaSegura === "auditoria" && <Auditoria avisar={avisar} />}
         {vistaSegura === "qf" && <PanelQF avisar={avisar} />}
         {vistaSegura === "admin" && <Administracion avisar={avisar} />}
       </Suspense>

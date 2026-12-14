@@ -45,15 +45,15 @@ BACKUP_DIR = Path(settings.BASE_DIR) / "backups"
 CONFIG_FILE = BACKUP_DIR / "cesfam_system_config.json"
 
 DEFAULT_SYSTEM_CONFIG: Dict[str, Any] = {
-    "sigla": "CESFAM",
+    "sigla": "FARMA-U",
     "establecimiento_nombre": settings.CESFAM_CONFIG.get(
-        "ESTABLECIMIENTO_NOMBRE", "CESFAM Dr. Salvador Allende Gossens - Red APS MINSAL"
+        "ESTABLECIMIENTO_NOMBRE", "Farmacia Asistencial Universitaria · Salón de Práctica"
     ),
-    "codigo_deis_minsal": settings.CESFAM_CONFIG.get("CODIGO_DEIS_MINSAL", "112304"),
+    "codigo_deis_minsal": settings.CESFAM_CONFIG.get("CODIGO_DEIS_MINSAL", "LAB-FARMA-01"),
     "servicio_salud": settings.CESFAM_CONFIG.get(
-        "SERVICIO_SALUD", "Servicio de Salud Metropolitano Occidente"
+        "SERVICIO_SALUD", "Facultad de Salud · Laboratorio de Simulación Clínica"
     ),
-    "horario_asistencial": "Lunes a Viernes 08:00 - 20:00 hrs · Urgencia SAPU 24/7",
+    "horario_asistencial": "Lunes a Viernes 08:30 - 19:00 hrs · Talleres y Simulación de Entrega",
     "umbral_vencimiento_critico_dias": int(
         settings.CESFAM_CONFIG.get("UMBRAL_VENCIMIENTO_CRITICO_DIAS", 30)
     ),

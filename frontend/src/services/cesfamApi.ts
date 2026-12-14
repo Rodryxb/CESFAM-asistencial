@@ -11,6 +11,7 @@ import {
   CredencialesLogin,
   DashboardResumenDTO,
   HL7FHIRValidationLogRecord,
+  ImpactoStockDispensacionDTO,
   ImmutableAuditDAGNode,
   InscripcionProgramaSaludDTO,
   LoteFarmaceutico,
@@ -127,7 +128,14 @@ async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> 
     ...((init.headers as Record<string, string>) || {}),
   };
   let res = await fetch(url, { ...init, headers });
-  if (res.status === 401 && getRefreshToken()) {
+  let debeRefrescar = res.status === 401;
+  if (!debeRefrescar && res.status === 403 && getRefreshToken()) {
+    const cloneText = await res.clone().text().catch(() => "");
+    if (cloneText.toLowerCase().includes("expirado")) {
+      debeRefrescar = true;
+    }
+  }
+  if (debeRefrescar && getRefreshToken()) {
     const renovado = await intentarRefrescarToken();
     if (renovado) {
       const retryHeaders: Record<string, string> = {
@@ -504,7 +512,7 @@ export async function obtenerMedicamentosConLotesFEFO(): Promise<MedicamentoArse
 }
 
 export interface MedicamentoBackendPayload {
-  codigo_cenabast: string;
+  codigo_cenabast?: string;
   codigo_atc?: string;
   nombre_generico: string;
   concentracion: string;
@@ -661,9 +669,19 @@ export async function obtenerMovimientosInventarioAPI(): Promise<MovimientoInven
 
 export async function obtenerRecetasAPI(pacienteRut?: string): Promise<RecetaMedicaBackendDTO[]> {
   const qs = pacienteRut ? `?paciente_rut=${encodeURIComponent(pacienteRut)}` : "";
-  const res = await apiFetch(`${API_BASE}/recetas/${qs}`);
-  if (!res.ok) throw new Error("Error al consultar recetas médicas.");
-  const data = await res.json();
+  let res = await apiFetch(`${API_BASE}/recetas/${qs}`);
+  // Si el token guardado en localStorage expiró y no se pudo refrescar, reintentar lectura pública supervisada
+  if (res.status === 401) {
+    res = await fetch(`${API_BASE}/recetas/${qs}`, {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      extraerMensajeError(data, `Error HTTP ${res.status} al consultar recetas médicas.`)
+    );
+  }
   return Array.isArray(data) ? data : data.results || [];
 }
 
@@ -674,11 +692,13 @@ export async function crearRecetaMedicaAPI(payload: {
   paciente_nombre_input?: string;
   paciente_tramo_input?: string;
   programa_salud?: number | null;
+  programa_asistencial_texto?: string;
   tipo_receta: TipoRecetaMedica;
   medico_prescriptor_nombre: string;
   medico_prescriptor_rut: string;
   medico_registro_sis?: string;
   diagnostico_cie10: string;
+  fecha_emision?: string;
   fecha_vencimiento?: string;
   folio_archivo_retenida?: string;
   observaciones?: string;
@@ -700,7 +720,33 @@ export async function crearRecetaMedicaAPI(payload: {
   return data;
 }
 
+export async function visarRecetaQFAPI(
+  recetaId: number,
+  payload: {
+    folio_archivo_retenida: string;
+    observaciones_qf?: string;
+    firma_qf?: string;
+  }
+): Promise<RecetaMedicaBackendDTO> {
+  const res = await apiFetch(`${API_BASE}/recetas/${recetaId}/visar-qf/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 403) {
+    throw new Error(
+      (data as Record<string, string>).detail ||
+        "HTTP 403 RBAC: Solo el Químico Farmacéutico (o Admin) puede visar recetas controladas ISP."
+    );
+  }
+  if (!res.ok) {
+    throw new Error(extraerMensajeError(data, "Error al visar la receta controlada."));
+  }
+  return data;
+}
+
 export interface DispensacionAsistencialPayload {
+  receta_id?: number;
   paciente_rut: string;
   paciente_nombre: string;
   paciente_edad?: number;
@@ -719,6 +765,8 @@ export interface DispensacionAsistencialPayload {
   motivo_autorizacion_qf?: string;
   folio_retencion_isp?: string;
   validacion_qf_controlado?: boolean;
+  permitir_respaldo_bodega?: boolean;
+  firma_dispensador?: string;
   observaciones?: string;
   items: {
     medicamento_id?: number;
@@ -733,8 +781,11 @@ export async function ejecutarDispensacionAsistencialAPI(
   payload: DispensacionAsistencialPayload
 ): Promise<{
   folio_comprobante: string;
+  receta_id: number;
   folio_receta: string;
+  estado_receta: string;
   comprobante_hash_sha256: string;
+  impacto_stock: ImpactoStockDispensacionDTO[];
   dispensaciones: Record<string, unknown>[];
 }> {
   const res = await apiFetch(`${API_BASE}/dispensaciones/registrar-entrega-asistencial/`, {

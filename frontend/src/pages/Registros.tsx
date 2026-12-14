@@ -99,6 +99,8 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
   // Filtros para Historial de Recetas
   const [busquedaRecetas, setBusquedaRecetas] = useState("");
   const [filtroPrograma, setFiltroPrograma] = useState("TODOS");
+  const [fechaDesdeRecetas, setFechaDesdeRecetas] = useState("");
+  const [fechaHastaRecetas, setFechaHastaRecetas] = useState("");
   const [comprobanteSeleccionado, setComprobanteSeleccionado] = useState<RegistroDispensacion | null>(null);
 
   // Filtro limpio para Libro Digital de Controlados (ISP)
@@ -125,9 +127,13 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
         filtroPrograma === "TODOS" ||
         r.programa.toLowerCase().includes(filtroPrograma.toLowerCase());
 
-      return coincideTexto && coincideProg;
+      const fechaIso = (r.fechaHora || "").slice(0, 10);
+      const coincideDesde = !fechaDesdeRecetas || (fechaIso >= fechaDesdeRecetas);
+      const coincideHasta = !fechaHastaRecetas || (fechaIso <= fechaHastaRecetas);
+
+      return coincideTexto && coincideProg && coincideDesde && coincideHasta;
     });
-  }, [dispensaciones, busquedaRecetas, filtroPrograma]);
+  }, [dispensaciones, busquedaRecetas, filtroPrograma, fechaDesdeRecetas, fechaHastaRecetas]);
 
   // Filtrado de Carros Clínicos
   const pedidosCarroFiltrados = useMemo(() => {
@@ -334,7 +340,27 @@ export const Registros: React.FC<{ avisar: (m: string) => void }> = ({ avisar })
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-600">Desde:</span>
+                <input
+                  type="date"
+                  value={fechaDesdeRecetas}
+                  onChange={(e) => setFechaDesdeRecetas(e.target.value)}
+                  aria-label="Filtrar entregas desde fecha"
+                  className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-600">Hasta:</span>
+                <input
+                  type="date"
+                  value={fechaHastaRecetas}
+                  onChange={(e) => setFechaHastaRecetas(e.target.value)}
+                  aria-label="Filtrar entregas hasta fecha"
+                  className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                />
+              </div>
               <Filter size={15} className="text-slate-500" aria-hidden />
               <span className="text-xs font-bold text-slate-600">Programa:</span>
               <select

@@ -315,6 +315,7 @@ class MedicamentoSerializer(SecureSanitizedModelSerializer):
         ]
         extra_kwargs = {
             "categoria": {"required": False},
+            "codigo_cenabast": {"required": False, "allow_blank": True},
         }
 
     def to_internal_value(self, data):
@@ -327,7 +328,7 @@ class MedicamentoSerializer(SecureSanitizedModelSerializer):
 
         if not mutable.get("categoria"):
             cat_name = str(
-                mutable.get("categoria_nombre_input") or mutable.get("categoria_nombre") or "Arsenal APS MINSAL"
+                mutable.get("categoria_nombre_input") or mutable.get("categoria_nombre") or "Arsenal Salón Universitario"
             ).strip()
             cat_obj = CategoriaMedicamento.objects.filter(nombre__iexact=cat_name).first()
             if not cat_obj:
@@ -488,6 +489,12 @@ class InscripcionProgramaSaludSerializer(SecureSanitizedModelSerializer):
 
 class DetalleRecetaSerializer(SecureSanitizedModelSerializer):
     medicamento_nombre = serializers.CharField(source="medicamento.nombre_generico", read_only=True)
+    medicamento_concentracion = serializers.CharField(source="medicamento.concentracion", read_only=True)
+    medicamento_codigo_cenabast = serializers.CharField(source="medicamento.codigo_cenabast", read_only=True)
+    medicamento_es_controlado = serializers.BooleanField(source="medicamento.es_controlado", read_only=True)
+    medicamento_tipo_controlado = serializers.CharField(source="medicamento.tipo_controlado", read_only=True)
+    medicamento_stock_vitrina = serializers.SerializerMethodField()
+    medicamento_stock_bodega = serializers.SerializerMethodField()
     saldo_pendiente = serializers.ReadOnlyField()
 
     class Meta:
@@ -497,26 +504,53 @@ class DetalleRecetaSerializer(SecureSanitizedModelSerializer):
             "receta",
             "medicamento",
             "medicamento_nombre",
+            "medicamento_concentracion",
+            "medicamento_codigo_cenabast",
+            "medicamento_es_controlado",
+            "medicamento_tipo_controlado",
+            "medicamento_stock_vitrina",
+            "medicamento_stock_bodega",
             "posologia",
             "cantidad_prescrita",
             "cantidad_dispensada",
             "saldo_pendiente",
         ]
 
+    def get_medicamento_stock_vitrina(self, obj) -> int:
+        hoy = timezone.localdate()
+        return sum(
+            l.stock_vitrina
+            for l in obj.medicamento.lotes.all()
+            if l.estado_lote == Lote.EstadoLote.DISPONIBLE and l.fecha_vencimiento > hoy
+        )
+
+    def get_medicamento_stock_bodega(self, obj) -> int:
+        hoy = timezone.localdate()
+        return sum(
+            l.stock_bodega
+            for l in obj.medicamento.lotes.all()
+            if l.estado_lote == Lote.EstadoLote.DISPONIBLE and l.fecha_vencimiento > hoy
+        )
+
 
 class RecetaMedicaSerializer(SecureSanitizedModelSerializer):
     paciente_nombre = serializers.CharField(source="paciente.nombre_completo", read_only=True)
     paciente_rut = serializers.CharField(source="paciente.rut", read_only=True)
+    paciente_tramo = serializers.CharField(source="paciente.tramo_fonasa", read_only=True)
+    paciente_edad = serializers.SerializerMethodField()
     programa_nombre = serializers.CharField(
         source="programa_salud.nombre", read_only=True, default=None
     )
     paciente_rut_input = serializers.CharField(write_only=True, required=False, allow_blank=True)
     paciente_nombre_input = serializers.CharField(write_only=True, required=False, allow_blank=True)
     paciente_tramo_input = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    programa_asistencial_texto = serializers.CharField(write_only=True, required=False, allow_blank=True)
     items_input = serializers.ListField(
         child=serializers.DictField(), write_only=True, required=False
     )
     esta_vigente = serializers.ReadOnlyField()
+    tiene_controlados = serializers.SerializerMethodField()
+    visada_qf = serializers.SerializerMethodField()
     detalles = DetalleRecetaSerializer(many=True, read_only=True)
 
     class Meta:
@@ -527,11 +561,14 @@ class RecetaMedicaSerializer(SecureSanitizedModelSerializer):
             "paciente",
             "paciente_nombre",
             "paciente_rut",
+            "paciente_tramo",
+            "paciente_edad",
             "paciente_rut_input",
             "paciente_nombre_input",
             "paciente_tramo_input",
             "programa_salud",
             "programa_nombre",
+            "programa_asistencial_texto",
             "tipo_receta",
             "medico_prescriptor_nombre",
             "medico_prescriptor_rut",
@@ -541,6 +578,8 @@ class RecetaMedicaSerializer(SecureSanitizedModelSerializer):
             "fecha_vencimiento",
             "estado",
             "esta_vigente",
+            "tiene_controlados",
+            "visada_qf",
             "folio_archivo_retenida",
             "observaciones",
             "items_input",
@@ -552,6 +591,22 @@ class RecetaMedicaSerializer(SecureSanitizedModelSerializer):
             "fecha_vencimiento": {"required": False},
         }
 
+    def get_paciente_edad(self, obj) -> int:
+        fn = getattr(obj.paciente, "fecha_nacimiento", None)
+        if not fn:
+            return 0
+        hoy = timezone.localdate()
+        return hoy.year - fn.year - ((hoy.month, hoy.day) < (fn.month, fn.day))
+
+    def get_tiene_controlados(self, obj) -> bool:
+        return (
+            obj.tipo_receta == RecetaMedica.TipoReceta.RETENIDA
+            or any(d.medicamento.es_controlado for d in obj.detalles.all())
+        )
+
+    def get_visada_qf(self, obj) -> bool:
+        return bool(obj.folio_archivo_retenida and "[VISADA_QF]" in (obj.observaciones or ""))
+
     def to_internal_value(self, data):
         mutable = dict(data) if isinstance(data, dict) else data.copy()
         hoy = timezone.localdate()
@@ -559,6 +614,17 @@ class RecetaMedicaSerializer(SecureSanitizedModelSerializer):
             mutable["folio_receta"] = f"RX-{hoy.strftime('%Y%m%d')}-{uuid.uuid4().hex[:5].upper()}"
         if not mutable.get("fecha_vencimiento"):
             mutable["fecha_vencimiento"] = (hoy + timedelta(days=30)).isoformat()
+        if not mutable.get("programa_salud") and mutable.get("programa_asistencial_texto"):
+            texto_prog = str(mutable.get("programa_asistencial_texto", "")).upper()
+            prog = None
+            if "GES" in texto_prog or "AUGE" in texto_prog:
+                prog = ProgramaSalud.objects.filter(tipo_programa=ProgramaSalud.TipoPrograma.GES_AUGE).first()
+            elif "CRON" in texto_prog or "CRÓN" in texto_prog:
+                prog = ProgramaSalud.objects.filter(tipo_programa=ProgramaSalud.TipoPrograma.CRONICO).first()
+            else:
+                prog = ProgramaSalud.objects.filter(tipo_programa=ProgramaSalud.TipoPrograma.APS_MINISTERIAL).first()
+            if prog:
+                mutable["programa_salud"] = prog.pk
         if not mutable.get("paciente"):
             rut_in = str(
                 mutable.get("paciente_rut_input") or mutable.get("paciente_rut") or ""
@@ -589,6 +655,7 @@ class RecetaMedicaSerializer(SecureSanitizedModelSerializer):
         validated_data.pop("paciente_rut_input", None)
         validated_data.pop("paciente_nombre_input", None)
         validated_data.pop("paciente_tramo_input", None)
+        validated_data.pop("programa_asistencial_texto", None)
         items_raw = validated_data.pop("items_input", [])
         receta = super().create(validated_data)
         for item in items_raw or []:
@@ -790,9 +857,45 @@ class MovimientoInventarioSerializer(serializers.ModelSerializer):
 
 
 class ImmutableAuditDAGSerializer(serializers.ModelSerializer):
+    actor_email = serializers.SerializerMethodField()
+    actor_nombre = serializers.SerializerMethodField()
+    actor_username = serializers.SerializerMethodField()
+
     class Meta:
         model = ImmutableAuditDAG
-        fields = "__all__"
+        fields = [
+            "id",
+            "event_uuid",
+            "timestamp",
+            "action_type",
+            "entity_type",
+            "entity_id",
+            "actor_user",
+            "actor_rut",
+            "actor_role",
+            "actor_email",
+            "actor_nombre",
+            "actor_username",
+            "ip_address",
+            "payload_json",
+            "previous_hash",
+            "current_hash",
+        ]
+
+    def get_actor_email(self, obj: ImmutableAuditDAG) -> str:
+        if obj.actor_user and obj.actor_user.email:
+            return obj.actor_user.email
+        return str((obj.payload_json or {}).get("email", ""))
+
+    def get_actor_nombre(self, obj: ImmutableAuditDAG) -> str:
+        if obj.actor_user:
+            return obj.actor_user.nombre_completo or obj.actor_user.username
+        return str((obj.payload_json or {}).get("nombre_completo") or (obj.payload_json or {}).get("username") or "Sistema")
+
+    def get_actor_username(self, obj: ImmutableAuditDAG) -> str:
+        if obj.actor_user:
+            return obj.actor_user.username
+        return str((obj.payload_json or {}).get("username", ""))
 
 
 class HL7FHIRValidationLogSerializer(serializers.ModelSerializer):

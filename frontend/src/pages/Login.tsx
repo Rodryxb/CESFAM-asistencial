@@ -25,7 +25,7 @@ const CUENTAS_DEMO = [
   {
     rol: "ADMIN",
     nombre: "Rodrigo Castro",
-    cargo: "Administrador del Sistema",
+    cargo: "Coordinador de Laboratorio",
     rut: "13.456.789-9",
     pass: "Cesfam2026!Segura",
     icono: "🛡️",
@@ -34,7 +34,7 @@ const CUENTAS_DEMO = [
   {
     rol: "QF",
     nombre: "Nataly Caamaño",
-    cargo: "Químico Farmacéutico (DT)",
+    cargo: "Docente Químico Farmacéutico",
     rut: "15.234.890-8",
     pass: "Cesfam2026!Segura",
     icono: "🧪",
@@ -43,7 +43,7 @@ const CUENTAS_DEMO = [
   {
     rol: "TECNICO",
     nombre: "Camila Fuentes",
-    cargo: "Técnico en Farmacia (TENS)",
+    cargo: "Estudiante / Practicante",
     rut: "18.923.456-2",
     pass: "Cesfam2026!Segura",
     icono: "💊",
@@ -52,7 +52,7 @@ const CUENTAS_DEMO = [
   {
     rol: "CLINICO",
     nombre: "Matías Herrera",
-    cargo: "Personal Clínico (Box/SAPU)",
+    cargo: "Docente / Alumno Prescriptor",
     rut: "16.789.123-3",
     pass: "Cesfam2026!Segura",
     icono: "🩺",
@@ -181,7 +181,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess, avisar }) => {
           </div>
         )}
         <h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
-          {branding.sigla} Farmacia Asistencial
+          {branding.sigla} · Farmacia Universitaria
         </h1>
         <p className="mt-1 text-sm text-red-200/80 font-medium">
           {branding.nombreCentro} · {branding.servicioSalud}
@@ -210,7 +210,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess, avisar }) => {
               {/* Campo RUT */}
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
-                  RUT del Funcionario
+                  RUT de Estudiante / Docente
                 </label>
                 <div className="relative mt-1.5">
                   <input

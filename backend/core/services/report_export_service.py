@@ -21,12 +21,14 @@ from django.utils import timezone
 
 from ..models import (
     CategoriaMedicamento,
+    DetalleReposicionCarro,
     Dispensacion,
     InscripcionProgramaSalud,
     LibroControladoISP,
     Lote,
     Medicamento,
     MovimientoInventario,
+    StockCarroClinico,
 )
 from .demand_prediction_service import DemandPredictionService
 
@@ -42,6 +44,7 @@ class ReportExportService:
         "movimientos_kardex": "HISTORIAL KARDEX DE MOVIMIENTOS DE INVENTARIO (RF-17)",
         "programas_salud": "CONTROL DE CUOTAS PROGRAMAS GES/AUGE Y PACIENTES CRONICOS",
         "indicadores_categorias": "INDICADORES DE GESTION POR CATEGORIA Y PRODUCTO",
+        "carros_clinicos": "ESTADO, FALTANTES, VENCIMIENTOS Y CONSUMO DE CARROS CLINICOS",
     }
 
     @classmethod
@@ -173,6 +176,59 @@ class ReportExportService:
                     "medicamento", "lote", "usuario_responsable"
                 ).all()
             ]
+            return titulo, headers, rows
+
+        if tipo == "carros_clinicos":
+            headers = [
+                "Codigo Carro",
+                "Tipo Carro",
+                "Ubicacion",
+                "Medicamento / Insumo",
+                "Dotacion Estandar",
+                "Stock Actual",
+                "Faltante",
+                "Lote Asignado",
+                "Vencimiento (Dias)",
+                "Consumo Acumulado",
+                "Estado Alerta",
+            ]
+            consumos_qs = (
+                DetalleReposicionCarro.objects.values("reposicion__carro_id", "medicamento_id")
+                .annotate(total_consumido=Sum("cantidad_consumida"))
+            )
+            mapa_consumo = {
+                (c["reposicion__carro_id"], c["medicamento_id"]): c["total_consumido"] or 0
+                for c in consumos_qs
+            }
+            rows = []
+            for st in StockCarroClinico.objects.select_related(
+                "carro", "medicamento", "lote_asignado"
+            ).filter(carro__activo=True):
+                dias = st.lote_asignado.dias_para_vencer
+                consumido = mapa_consumo.get((st.carro_id, st.medicamento_id), 0)
+                alertas = []
+                if st.diferencia_faltante > 0:
+                    alertas.append(f"FALTANTE({st.diferencia_faltante})")
+                if dias <= 0:
+                    alertas.append("VENCIDO")
+                elif dias <= 60:
+                    alertas.append(f"POR_VENCER({dias}d)")
+                estado_alerta = " + ".join(alertas) if alertas else "OK"
+                rows.append(
+                    [
+                        st.carro.codigo_carro,
+                        st.carro.tipo_carro,
+                        st.carro.ubicacion_clinica,
+                        f"{st.medicamento.nombre_generico} {st.medicamento.concentracion}",
+                        str(st.cantidad_estandar),
+                        str(st.cantidad_actual),
+                        str(st.diferencia_faltante),
+                        st.lote_asignado.numero_lote,
+                        f"{st.lote_asignado.fecha_vencimiento.isoformat()} ({dias}d)",
+                        str(consumido),
+                        estado_alerta,
+                    ]
+                )
             return titulo, headers, rows
 
         if tipo == "programas_salud":
@@ -314,9 +370,9 @@ class ReportExportService:
         writer = csv.writer(buffer, delimiter=";")
 
         ahora_str = timezone.localtime(timezone.now()).strftime("%Y-%m-%d %H:%M:%S")
-        writer.writerow(["SISTEMA WEB DE GESTION FARMACIA ASISTENCIAL CESFAM - MINSAL"])
+        writer.writerow(["SISTEMA WEB DE GESTION - FARMACIA ASISTENCIAL UNIVERSITARIA (SALON DE PRACTICA)"])
         writer.writerow(["Reporte Oficial", titulo, "Fecha Generacion", ahora_str])
-        writer.writerow(["Total Registros", len(rows), "Alcance", "100% Gratuito APS FONASA"])
+        writer.writerow(["Total Registros", len(rows), "Alcance", "Farmacia Docente y Simulador de Entrega"])
         writer.writerow([])
         writer.writerow(headers)
         for r in rows:
@@ -333,7 +389,7 @@ class ReportExportService:
         ahora_str = timezone.localtime(timezone.now()).strftime("%Y-%m-%d %H:%M:%S")
 
         todas_filas: List[List[str]] = [
-            ["SISTEMA WEB DE GESTION FARMACIA ASISTENCIAL CESFAM - RED PUBLICA MINSAL"],
+            ["SISTEMA WEB DE GESTION - FARMACIA ASISTENCIAL UNIVERSITARIA (SALON DE PRACTICA)"],
             [f"REPORTE: {titulo}", f"EMISION: {ahora_str}", f"REGISTROS: {len(rows)}"],
             [],
             headers,
@@ -370,7 +426,7 @@ class ReportExportService:
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            '<sheets><sheet name="Reporte CESFAM" sheetId="1" r:id="rId1"/></sheets>'
+            '<sheets><sheet name="Reporte Farmacia U" sheetId="1" r:id="rId1"/></sheets>'
             "</workbook>"
         )
         rels_root = (
@@ -414,8 +470,8 @@ class ReportExportService:
         ahora_str = timezone.localtime(timezone.now()).strftime("%Y-%m-%d %H:%M")
 
         encabezado_pagina = [
-            "REPUBLICA DE CHILE - MINISTERIO DE SALUD (MINSAL) - RED APS",
-            "SISTEMA WEB DE GESTION FARMACIA ASISTENCIAL CESFAM (100% GRATUITO FONASA)",
+            "FARMACIA ASISTENCIAL UNIVERSITARIA - SALON DE PRACTICA CLINICA",
+            "SISTEMA DE GESTION DE INVENTARIO Y SIMULADOR DE ENTREGA DE MEDICAMENTOS",
             f"REPORTE OFICIAL: {titulo}",
             f"EMISION: {ahora_str} | TOTAL REGISTROS AUDITADOS: {len(rows)}",
             "=" * 94,
@@ -432,7 +488,7 @@ class ReportExportService:
                 lineas_datos.append(f"{idx:03d}. {resumen_celdas}"[:105])
 
         lineas_datos.append("-" * 94)
-        lineas_datos.append("Emitido bajo Norma Sanitaria ALCOA+ ISP, D.S. 404/405 y Ley 21.198 CENABAST.")
+        lineas_datos.append("Emitido bajo Norma Sanitaria ALCOA+ ISP y D.S. 404/405 - Laboratorio Docente.")
 
         filas_por_pagina = 40
         bloques_paginas = [

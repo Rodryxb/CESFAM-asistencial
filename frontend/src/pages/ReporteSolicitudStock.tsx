@@ -88,7 +88,7 @@ export const ReporteSolicitudStock: React.FC<{ avisar: (m: string) => void }> = 
             id: r.codigo_solicitud,
             origen: esUnidosis ? "UNIDOSIS" : "PARO",
             fechaHora: (r.fecha_solicitud || "").replace("T", " ").slice(0, 16),
-            solicitanteNombre: r.solicitado_por_nombre || "Funcionario CESFAM",
+            solicitanteNombre: r.solicitado_por_nombre || "Usuario Farmacia Universitaria",
             solicitanteRut: r.solicitado_por_rut || "Auditado Servidor",
             unidadDestino: `${r.carro_nombre || r.carro_codigo}`,
             prioridadOEstado: r.estado,
@@ -179,7 +179,7 @@ export const ReporteSolicitudStock: React.FC<{ avisar: (m: string) => void }> = 
 
     descargarLibroXlsx(nombreArchivo, {
       titulo: `${branding.sigla} - Reporte y Solicitud de Stock (${sufijoNombre})`,
-      subtitulo: `Servicio Público de Salud MINSAL · Emitido el ${new Date().toLocaleString("es-CL")} · Filas: ${filas.length}`,
+      subtitulo: `${branding.nombreCentro} · ${branding.servicioSalud} · Emitido el ${new Date().toLocaleString("es-CL")} · Filas: ${filas.length}`,
       nombreHoja: sufijoNombre.slice(0, 31),
       columnas: [
         "Folio",
@@ -214,7 +214,7 @@ export const ReporteSolicitudStock: React.FC<{ avisar: (m: string) => void }> = 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`REPUBLICA DE CHILE - MINISTERIO DE SALUD - ${branding.servicioSalud.toUpperCase()}`, 15, y);
+    doc.text(`${branding.nombreCentro.toUpperCase()} - ${branding.servicioSalud.toUpperCase()}`, 15, y);
 
     y += 6;
     doc.setFontSize(14);

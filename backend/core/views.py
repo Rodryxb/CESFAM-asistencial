@@ -228,6 +228,8 @@ class AuthLoginJWTAPIView(APIView):
             ip_address=ip_addr,
             payload={
                 "username": usuario.username,
+                "nombre_completo": usuario.nombre_completo,
+                "email": usuario.email,
                 "rut": usuario.rut,
                 "rol_rbac": usuario.codigo_rol,
                 "mfa_required": tokens["mfa_required"],
@@ -903,7 +905,7 @@ class MovimientoInventarioViewSet(viewsets.ReadOnlyModelViewSet):
 class RecetaMedicaViewSet(viewsets.ModelViewSet):
     queryset = (
         RecetaMedica.objects.select_related("paciente", "programa_salud")
-        .prefetch_related("detalles__medicamento")
+        .prefetch_related("detalles__medicamento__lotes")
         .all()
     )
     serializer_class = RecetaMedicaSerializer
@@ -943,6 +945,59 @@ class RecetaMedicaViewSet(viewsets.ModelViewSet):
                 actor_user=actor,
             )
         self.request._audit_dag_recorded = True
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="visar-qf",
+        permission_classes=[IsQuimicoFarmaceuticoOrAdmin],
+    )
+    def visar_qf(self, request, pk=None):
+        """
+        Visación y autorización previa del Químico Farmacéutico sobre una receta retenida/controlada
+        (D.S. 404/405 ISP), registrando el Folio de Retención ISP y sellando en ImmutableAuditDAG.
+        """
+        receta = self.get_object()
+        folio_isp = validar_sin_xss(
+            str(request.data.get("folio_archivo_retenida") or receta.folio_archivo_retenida or ""),
+            "folio_archivo_retenida",
+        ).strip()
+        if not folio_isp:
+            return Response(
+                {"error": "Debe ingresar el N° de Folio de Retención ISP para visar la receta controlada."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        observacion_qf = validar_sin_xss(
+            str(request.data.get("observaciones_qf", "")), "observaciones_qf"
+        ).strip()
+        qf = request.user
+        sello_texto = f"[VISADA_QF] Q.F. {qf.get_full_name() or qf.username} ({timezone.localtime().strftime('%d/%m/%Y %H:%M')})"
+        if observacion_qf:
+            sello_texto += f" - {observacion_qf}"
+
+        with transaction.atomic():
+            receta = RecetaMedica.objects.select_for_update().get(pk=receta.pk)
+            receta.folio_archivo_retenida = folio_isp
+            obs_actual = (receta.observaciones or "").strip()
+            receta.observaciones = f"{obs_actual}\n{sello_texto}".strip() if obs_actual else sello_texto
+            receta.save()
+
+            AuditDAGService.registrar_evento(
+                action_type="VISACION_QF_RECETA_CONTROLADA",
+                entity_type="RecetaMedica",
+                entity_id=receta.folio_receta,
+                actor_user=qf,
+                ip_address=request.META.get("REMOTE_ADDR", "127.0.0.1"),
+                payload={
+                    "folio_receta": receta.folio_receta,
+                    "folio_archivo_retenida": folio_isp,
+                    "paciente_rut": receta.paciente.rut,
+                    "qf_rut": qf.rut,
+                    "firma_manuscrita_adjunta": bool(request.data.get("firma_qf")),
+                },
+            )
+        request._audit_dag_recorded = True
+        return Response(RecetaMedicaSerializer(receta).data, status=status.HTTP_200_OK)
 
 
 class DispensacionViewSet(viewsets.ModelViewSet):
@@ -1150,51 +1205,83 @@ class DispensacionViewSet(viewsets.ModelViewSet):
                             "No existe un Químico Farmacéutico activo para visar la operación regulada."
                         )
 
-                # 4. Crear RecetaMedica transaccional para trazabilidad del despacho
+                # 4. Resolver RecetaMedica existente (si fue creada/seleccionada en Ventanilla) o crearla
                 hoy = timezone.localdate()
-                sufijo_rec = uuid.uuid4().hex[:5].upper()
-                base_rec_id = validar_sin_xss(str(data.get("receta_folio", "RX-APS")), "receta_folio").strip()
-                folio_receta_unico = f"{base_rec_id}-{hoy.strftime('%Y%m%d')}-{sufijo_rec}"[:40]
-                medico_nombre = validar_sin_xss(
-                    str(data.get("medico_nombre", "Dr. Médico Prescriptor APS")), "medico_nombre"
-                )[:120]
-                medico_rut = str(data.get("medico_rut", "11111111-1")).strip()
-                try:
-                    medico_rut = normalizar_rut_chileno(medico_rut)
-                except ValidationError:
-                    medico_rut = "11111111-1"
+                receta = None
+                receta_id_req = data.get("receta_id")
+                base_rec_id = validar_sin_xss(str(data.get("receta_folio", "")), "receta_folio").strip()
 
-                receta = RecetaMedica.objects.create(
-                    folio_receta=folio_receta_unico,
-                    paciente=paciente,
-                    tipo_receta=(
-                        RecetaMedica.TipoReceta.RETENIDA
-                        if alguno_controlado
-                        else RecetaMedica.TipoReceta.DIGITAL
-                    ),
-                    medico_prescriptor_nombre=medico_nombre,
-                    medico_prescriptor_rut=medico_rut,
-                    diagnostico_cie10=validar_sin_xss(
-                        str(data.get("programa", "Programa Asistencial APS")), "diagnostico"
-                    )[:180],
-                    fecha_emision=hoy,
-                    fecha_vencimiento=hoy + timedelta(days=30),
-                    estado=RecetaMedica.EstadoReceta.VIGENTE,
-                    folio_archivo_retenida=folio_retencion_isp if alguno_controlado else "",
-                    observaciones=observaciones,
-                )
+                if receta_id_req:
+                    receta = RecetaMedica.objects.select_for_update(of=("self",)).filter(pk=receta_id_req).first()
+                elif base_rec_id:
+                    receta = RecetaMedica.objects.select_for_update(of=("self",)).filter(
+                        folio_receta__iexact=base_rec_id
+                    ).first()
 
-                for med, cant, posologia in meds_resueltos:
-                    DetalleReceta.objects.create(
-                        receta=receta,
-                        medicamento=med,
-                        posologia=posologia[:200],
-                        cantidad_prescrita=cant,
-                        cantidad_dispensada=0,
+                if receta is not None:
+                    if not receta.esta_vigente:
+                        raise ValidationError(
+                            f"La receta '{receta.folio_receta}' ya fue dispensada totalmente o se encuentra vencida/anulada."
+                        )
+                    if alguno_controlado and folio_retencion_isp and not receta.folio_archivo_retenida:
+                        receta.folio_archivo_retenida = folio_retencion_isp
+                        receta.save(update_fields=["folio_archivo_retenida"])
+                    # Asegurar que cada medicamento a entregar exista en DetalleReceta
+                    for med, cant, posologia in meds_resueltos:
+                        det_exist = receta.detalles.filter(medicamento=med).first()
+                        if not det_exist:
+                            DetalleReceta.objects.create(
+                                receta=receta,
+                                medicamento=med,
+                                posologia=posologia[:200],
+                                cantidad_prescrita=cant,
+                                cantidad_dispensada=0,
+                            )
+                else:
+                    sufijo_rec = uuid.uuid4().hex[:5].upper()
+                    prefijo = base_rec_id or "RX-APS"
+                    folio_receta_unico = f"{prefijo}-{hoy.strftime('%Y%m%d')}-{sufijo_rec}"[:40]
+                    medico_nombre = validar_sin_xss(
+                        str(data.get("medico_nombre", "Dr. Médico Prescriptor APS")), "medico_nombre"
+                    )[:120]
+                    medico_rut = str(data.get("medico_rut", "11111111-1")).strip()
+                    try:
+                        medico_rut = normalizar_rut_chileno(medico_rut)
+                    except ValidationError:
+                        medico_rut = "11111111-1"
+
+                    receta = RecetaMedica.objects.create(
+                        folio_receta=folio_receta_unico,
+                        paciente=paciente,
+                        tipo_receta=(
+                            RecetaMedica.TipoReceta.RETENIDA
+                            if alguno_controlado
+                            else RecetaMedica.TipoReceta.DIGITAL
+                        ),
+                        medico_prescriptor_nombre=medico_nombre,
+                        medico_prescriptor_rut=medico_rut,
+                        diagnostico_cie10=validar_sin_xss(
+                            str(data.get("programa", "Programa Asistencial APS")), "diagnostico"
+                        )[:180],
+                        fecha_emision=hoy,
+                        fecha_vencimiento=hoy + timedelta(days=30),
+                        estado=RecetaMedica.EstadoReceta.VIGENTE,
+                        folio_archivo_retenida=folio_retencion_isp if alguno_controlado else "",
+                        observaciones=observaciones,
                     )
 
-                # 5. Ejecutar dispensación FEFO ítem por ítem
+                    for med, cant, posologia in meds_resueltos:
+                        DetalleReceta.objects.create(
+                            receta=receta,
+                            medicamento=med,
+                            posologia=posologia[:200],
+                            cantidad_prescrita=cant,
+                            cantidad_dispensada=0,
+                        )
+
+                # 5. Ejecutar dispensación FEFO ítem por ítem capturando impacto real en stock
                 todas_dispensaciones = []
+                impacto_stock = []
                 for med, cant, _ in meds_resueltos:
                     creadas = FEFOService.dispensar_medicamento_fefo(
                         receta=receta,
@@ -1215,14 +1302,43 @@ class DispensacionViewSet(viewsets.ModelViewSet):
                         ip_address=ip_addr,
                     )
                     todas_dispensaciones.extend(creadas)
+                    for d_obj in creadas:
+                        lote_ref = Lote.objects.get(pk=d_obj.lote_id)
+                        stock_post = lote_ref.stock_vitrina + lote_ref.stock_bodega
+                        stock_ant = stock_post + d_obj.cantidad_dispensada
+                        stock_total_med = sum(
+                            l.stock_total
+                            for l in med.lotes.filter(
+                                estado_lote=Lote.EstadoLote.DISPONIBLE,
+                                fecha_vencimiento__gt=hoy,
+                            )
+                        )
+                        impacto_stock.append(
+                            {
+                                "medicamento_id": med.id,
+                                "medicamento_nombre": f"{med.nombre_generico} {med.concentracion}".strip(),
+                                "numero_lote": lote_ref.numero_lote,
+                                "fecha_vencimiento": lote_ref.fecha_vencimiento.isoformat(),
+                                "cantidad_entregada": d_obj.cantidad_dispensada,
+                                "stock_anterior": stock_ant,
+                                "stock_posterior": stock_post,
+                                "stock_total_medicamento": stock_total_med,
+                                "stock_minimo": med.stock_minimo_alerta,
+                                "en_quiebre": stock_total_med < med.stock_minimo_alerta,
+                            }
+                        )
 
+                receta.refresh_from_db()
                 request._audit_dag_recorded = True
                 primera = todas_dispensaciones[0]
                 return Response(
                     {
                         "folio_comprobante": primera.codigo_dispensacion,
+                        "receta_id": receta.id,
                         "folio_receta": receta.folio_receta,
+                        "estado_receta": receta.estado,
                         "comprobante_hash_sha256": primera.comprobante_hash_sha256,
+                        "impacto_stock": impacto_stock,
                         "dispensaciones": DispensacionSerializer(todas_dispensaciones, many=True).data,
                     },
                     status=status.HTTP_201_CREATED,
@@ -2008,6 +2124,42 @@ class AlertasStockYVencimientoAPIView(APIView):
             in ("CRITICO", "ALTO")
         ]
 
+        # Alertas específicas de Carros Clínicos: faltantes y lotes vencidos/próximos a vencer (<= 60 días)
+        alertas_carros_faltantes = []
+        alertas_carros_vencimientos = []
+        for item in StockCarroClinico.objects.select_related(
+            "carro", "medicamento", "lote_asignado"
+        ).filter(carro__activo=True):
+            if item.diferencia_faltante > 0:
+                alertas_carros_faltantes.append(
+                    {
+                        "carro_id": item.carro.id,
+                        "carro_codigo": item.carro.codigo_carro,
+                        "carro_nombre": item.carro.nombre,
+                        "tipo_carro": item.carro.tipo_carro,
+                        "medicamento": f"{item.medicamento.nombre_generico} {item.medicamento.concentracion}",
+                        "cantidad_actual": item.cantidad_actual,
+                        "cantidad_estandar": item.cantidad_estandar,
+                        "faltante": item.diferencia_faltante,
+                    }
+                )
+            dias_lote = item.lote_asignado.dias_para_vencer
+            if dias_lote <= 60:
+                alertas_carros_vencimientos.append(
+                    {
+                        "carro_id": item.carro.id,
+                        "carro_codigo": item.carro.codigo_carro,
+                        "carro_nombre": item.carro.nombre,
+                        "tipo_carro": item.carro.tipo_carro,
+                        "medicamento": f"{item.medicamento.nombre_generico} {item.medicamento.concentracion}",
+                        "numero_lote": item.lote_asignado.numero_lote,
+                        "fecha_vencimiento": item.lote_asignado.fecha_vencimiento.isoformat(),
+                        "dias_para_vencer": dias_lote,
+                        "esta_vencido": item.lote_asignado.esta_vencido,
+                        "semaforo": item.lote_asignado.semaforo_vencimiento,
+                    }
+                )
+
         return Response(
             {
                 "fecha_corte": hoy.isoformat(),
@@ -2016,6 +2168,10 @@ class AlertasStockYVencimientoAPIView(APIView):
                 "alertas_vencimiento_lotes": LoteSerializer(lotes_qs, many=True).data,
                 "total_alertas_quiebre_stock": len(alertas_stock_critico),
                 "alertas_quiebre_stock_cenabast": alertas_stock_critico,
+                "total_alertas_carros_faltantes": len(alertas_carros_faltantes),
+                "alertas_carros_faltantes": alertas_carros_faltantes,
+                "total_alertas_carros_vencimientos": len(alertas_carros_vencimientos),
+                "alertas_carros_vencimientos": alertas_carros_vencimientos,
             }
         )
 

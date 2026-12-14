@@ -1,27 +1,24 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRightLeft,
   Boxes,
-  Calendar,
   CheckCircle2,
-  Droplets,
   Edit3,
-  FlaskConical,
+  Eye,
+  History,
   Layers,
-  PackageCheck,
   PackagePlus,
   Pill,
+  Plus,
   RotateCcw,
   Save,
   Search,
-  Shield,
-  Syringe,
+  ShieldAlert,
   Trash2,
-  Wind,
   X,
 } from "lucide-react";
-import { HelpBanner, PageTitle, Semaforo } from "../components/ui";
 import {
   actualizarMedicamentoCRUD,
   consumirFiltroNavegacion,
@@ -29,156 +26,152 @@ import {
   eliminarMedicamentoCRUD,
   enDias,
   FiltroNavegacionGlobal,
-  menorDiasMed,
   NuevoMedicamentoInput,
   recepcionarNuevoLoteCRUD,
   registrarBajaODevolucionLote,
-  semaforoDeDias,
+  sincronizarEstadoConBackend,
+  stockBodegaHabilMed,
   stockBodegaMed,
   stockTotalMed,
   stockVitrinaMed,
   useMedicamentos,
 } from "../data/demo";
-import { crearCategoriaAPI, getLoggedUser, obtenerCategoriasAPI } from "../services/cesfamApi";
+import {
+  getLoggedUser,
+  obtenerCategoriasAPI,
+  obtenerMovimientosInventarioAPI,
+  traspasarBodegaVitrinaAPI,
+} from "../services/cesfamApi";
 import {
   CategoriaMedicamentoDTO,
   CodigoRolRBAC,
   LoteFarmaceutico,
   MedicamentoArsenal,
+  MovimientoInventarioDTO,
   TipoControlISP,
 } from "../types/cesfam";
+import { registrarEventoAuditoriaLocal } from "../utils/auditoriaLocal";
 
-/**
- * Devuelve un ícono farmacéutico limpio, etiqueta amigable y tono suave institucional
- * según la forma del medicamento (Comprimido, Cápsula, Frasco/Ampolla, Inhalador).
- */
-function obtenerVisualFormaFarmaceutica(formaRaw: string): {
-  etiqueta: string;
-  icono: React.ReactNode;
-  fondoIcono: string;
-  bordeIcono: string;
-} {
-  const f = (formaRaw || "").toLowerCase();
-
-  if (f.includes("inhalador") || f.includes("aerosol")) {
-    return {
-      etiqueta: "Inhalador / Aerosol",
-      icono: <Wind size={30} className="text-sky-700" aria-hidden />,
-      fondoIcono: "bg-sky-50",
-      bordeIcono: "border-sky-200",
-    };
-  }
-
-  if (f.includes("ampolla") && !f.includes("frasco")) {
-    return {
-      etiqueta: "Ampolla Inyectable",
-      icono: <Syringe size={30} className="text-[#C4121A]" aria-hidden />,
-      fondoIcono: "bg-[#FDF2F2]",
-      bordeIcono: "border-[#F5C2C6]",
-    };
-  }
-
-  if (f.includes("frasco") || f.includes("matraz") || f.includes("jarabe") || f.includes("solución") || f.includes("gotas")) {
-    return {
-      etiqueta: f.includes("frasco ampolla") ? "Frasco Ampolla" : "Frasco / Solución",
-      icono: f.includes("frasco ampolla") ? (
-        <FlaskConical size={30} className="text-[#9E0E15]" aria-hidden />
-      ) : (
-        <Droplets size={30} className="text-teal-700" aria-hidden />
-      ),
-      fondoIcono: f.includes("frasco ampolla") ? "bg-[#FDF2F2]" : "bg-teal-50",
-      bordeIcono: f.includes("frasco ampolla") ? "border-[#F5C2C6]" : "border-teal-200",
-    };
-  }
-
-  if (f.includes("cápsula") || f.includes("capsula")) {
-    return {
-      etiqueta: "Cápsula Oral",
-      icono: <Pill size={30} className="text-amber-700" aria-hidden />,
-      fondoIcono: "bg-amber-50",
-      bordeIcono: "border-amber-200",
-    };
-  }
-
-  // Comprimido / estándar
-  return {
-    etiqueta: "Comprimido Oral",
-    icono: <Pill size={30} className="text-[#C4121A]" aria-hidden />,
-    fondoIcono: "bg-[#FDF2F2]",
-    bordeIcono: "border-[#F5C2C6]",
-  };
-}
-
-function formatearNombreProducto(m: MedicamentoArsenal): string {
-  if (m.nombre_generico.toLowerCase().includes("adrenalina")) {
-    return "Adrenalina (Epinefrina) 1 mg/mL (Ampolla 1 mL)";
-  }
-  return `${m.nombre_generico} ${m.concentracion} (${m.forma_farmaceutica})`;
+interface Props {
+  rol: CodigoRolRBAC;
+  avisar: (m: string) => void;
 }
 
 function formatearFecha(fechaStr?: string): string {
-  if (!fechaStr) return "Sin fecha registrada";
-  const partes = fechaStr.split("-");
-  if (partes.length === 3) {
-    return `${partes[2]}/${partes[1]}/${partes[0]}`;
-  }
+  if (!fechaStr) return "—";
+  const partes = fechaStr.slice(0, 10).split("-");
+  if (partes.length === 3) return `${partes[2]}/${partes[1]}/${partes[0]}`;
   return fechaStr;
 }
 
-function obtenerProximaCaducidad(m: MedicamentoArsenal): { fecha: string; dias: number } {
-  if (!m.lotes || m.lotes.length === 0) {
-    return { fecha: "Sin lotes activos", dias: 999 };
+function estadoStockMed(m: MedicamentoArsenal): {
+  etiqueta: "ÓPTIMO" | "BAJO MÍNIMO" | "QUIEBRE";
+  clase: string;
+} {
+  const total = stockTotalMed(m);
+  if (total <= 0) {
+    return { etiqueta: "QUIEBRE", clase: "bg-red-600 text-white" };
   }
-  const habilesConStock = m.lotes.filter((l) => l.stock_total > 0 && l.dias_para_vencer > 0);
-  const conStock = habilesConStock.length > 0 ? habilesConStock : m.lotes.filter((l) => l.stock_total > 0);
-  const base = conStock.length > 0 ? conStock : m.lotes;
-  const lotesOrdenados = [...base].sort(
-    (a, b) => new Date(a.fecha_vencimiento).getTime() - new Date(b.fecha_vencimiento).getTime()
-  );
-  const loteMasProximo = lotesOrdenados[0];
-  return {
-    fecha: formatearFecha(loteMasProximo.fecha_vencimiento),
-    dias: loteMasProximo.dias_para_vencer,
-  };
+  if (total <= m.stock_critico_alerta) {
+    return { etiqueta: "BAJO MÍNIMO", clase: "bg-amber-500 text-slate-950" };
+  }
+  return { etiqueta: "ÓPTIMO", clase: "bg-emerald-600 text-white" };
 }
 
-export const InventarioGeneral: React.FC<{
-  rol?: CodigoRolRBAC;
-  avisar: (m: string) => void;
-}> = ({ rol, avisar }) => {
-  const { meds, carros } = useMedicamentos();
-  const [busqueda, setBusqueda] = useState("");
+function etiquetaControlISP(tipo: TipoControlISP, esControlado: boolean): string | null {
+  if (!esControlado || tipo === "NO_CONTROLADO") return null;
+  if (tipo === "ESTUPEFACIENTE") return "D.S. 404 · ESTUPEFACIENTE";
+  if (tipo === "PSICOTROPICO") return "D.S. 405 · PSICOTRÓPICO";
+  return "CONTROLADO ISP";
+}
 
-  // Determinar si el usuario tiene rol ADMINISTRADOR o Personal de Farmacia
+function semaforoLote(l: LoteFarmaceutico): { texto: string; clase: string } {
+  if (l.estado_lote && l.estado_lote !== "DISPONIBLE") {
+    return { texto: l.estado_lote, clase: "bg-slate-200 text-slate-700" };
+  }
+  if (l.dias_para_vencer <= 0) {
+    return { texto: "VENCIDO", clase: "bg-red-600 text-white" };
+  }
+  if (l.dias_para_vencer <= 30) {
+    return { texto: "CRÍTICO", clase: "bg-red-100 text-red-800" };
+  }
+  if (l.dias_para_vencer <= 90) {
+    return { texto: "ALERTA", clase: "bg-amber-100 text-amber-900" };
+  }
+  return { texto: "NORMAL", clase: "bg-emerald-100 text-emerald-800" };
+}
+
+export const InventarioGeneral: React.FC<Props> = ({ rol, avisar }) => {
+  const { meds } = useMedicamentos();
+  const [movimientosApi, setMovimientosApi] = useState<MovimientoInventarioDTO[]>([]);
   const usuarioLogueado = getLoggedUser();
-  const esAdmin = rol === "ADMIN" || usuarioLogueado?.codigo_rol === "ADMIN";
-  const esPersonalFarmacia =
-    esAdmin ||
-    rol === "QF" ||
-    rol === "TECNICO" ||
-    usuarioLogueado?.codigo_rol === "QF" ||
-    usuarioLogueado?.codigo_rol === "TECNICO";
+  const puedeEditar = rol === "ADMIN" || rol === "QF" || rol === "TECNICO";
+  const puedeEliminar = rol === "ADMIN" || rol === "QF";
 
+  // Filtros vista principal
+  const [busqueda, setBusqueda] = useState("");
   const [filtroCategoria, setFiltroCategoria] = useState<string>("TODAS");
+  const [soloQuiebre, setSoloQuiebre] = useState(false);
+  const [soloControlados, setSoloControlados] = useState(false);
   const [categoriasApi, setCategoriasApi] = useState<CategoriaMedicamentoDTO[]>([]);
-  const [modalCategoriaAbierto, setModalCategoriaAbierto] = useState(false);
-  const [catCodigo, setCatCodigo] = useState("");
-  const [catNombre, setCatNombre] = useState("");
-  const [catDesc, setCatDesc] = useState("");
 
-  // Recepción de nuevo Lote CENABAST (RF-05)
-  const [mostrarFormNuevoLote, setMostrarFormNuevoLote] = useState(false);
+  // Vista de Ficha / Lotes del medicamento seleccionado
+  const [medDetalleId, setMedDetalleId] = useState<number | null>(null);
+
+  // Modal Crear / Editar Medicamento
+  const [modalMedAbierto, setModalMedAbierto] = useState(false);
+  const [medEditando, setMedEditando] = useState<MedicamentoArsenal | null>(null);
+  const [fCodigo, setFCodigo] = useState("");
+  const [fNombre, setFNombre] = useState("");
+  const [fConcentracion, setFConcentracion] = useState("");
+  const [fForma, setFForma] = useState("Comprimido");
+  const [fCategoria, setFCategoria] = useState("Arsenal Salón Universitario");
+  const [fStockMin, setFStockMin] = useState(50);
+  const [fTipoControl, setFTipoControl] = useState<TipoControlISP>("NO_CONTROLADO");
+  const [fEsencialParo, setFEsencialParo] = useState(false);
+  const [fCadenaFrio, setFCadenaFrio] = useState(false);
+  const [fDescripcion, setFDescripcion] = useState("");
+  const [fStockBodInicial, setFStockBodInicial] = useState(200);
+  const [fStockVitInicial, setFStockVitInicial] = useState(50);
+  const [fDiasVencerInicial, setFDiasVencerInicial] = useState(365);
+  const [errorMedForm, setErrorMedForm] = useState<string | null>(null);
+
+  // Modal Ingresar Lote FEFO
+  const [modalLoteAbierto, setModalLoteAbierto] = useState(false);
+  const [nlMedId, setNlMedId] = useState<number>(0);
   const [nlNumero, setNlNumero] = useState("");
-  const [nlFechaFab, setNlFechaFab] = useState(enDias(-60));
-  const [nlFechaVenc, setNlFechaVenc] = useState(enDias(365));
-  const [nlStockBod, setNlStockBod] = useState(200);
-  const [nlStockVit, setNlStockVit] = useState(40);
-  const [nlGuia, setNlGuia] = useState("GD-CENABAST-2026");
+  const [nlGuia, setNlGuia] = useState("");
+  const [nlFechaFab, setNlFechaFab] = useState(() => enDias(-60));
+  const [nlFechaVec, setNlFechaVec] = useState(() => enDias(365));
+  const [nlStockBod, setNlStockBod] = useState(100);
+  const [nlStockVit, setNlStockVit] = useState(20);
 
-  React.useEffect(() => {
+  // Modal Traspaso Bodega -> Vitrina
+  const [modalTraspasoAbierto, setModalTraspasoAbierto] = useState(false);
+  const [traspasoCant, setTraspasoCant] = useState(20);
+  const [traspasoRef, setTraspasoRef] = useState("REPOSICION-VITRINA");
+  const [traspasando, setTraspasando] = useState(false);
+
+  // Modal Baja / Devolución de Lote
+  const [loteBaja, setLoteBaja] = useState<LoteFarmaceutico | null>(null);
+  const [tipoBaja, setTipoBaja] = useState<"BAJA_VENCIMIENTO" | "DEVOLUCION_PROVEEDOR">(
+    "BAJA_VENCIMIENTO"
+  );
+  const [motivoBaja, setMotivoBaja] = useState("");
+
+  // Modal Confirmar Eliminación de Medicamento
+  const [medEliminar, setMedEliminar] = useState<MedicamentoArsenal | null>(null);
+
+  useEffect(() => {
     obtenerCategoriasAPI()
       .then((lista) => {
         if (Array.isArray(lista) && lista.length > 0) setCategoriasApi(lista);
+      })
+      .catch(() => undefined);
+
+    obtenerMovimientosInventarioAPI()
+      .then((lista) => {
+        if (Array.isArray(lista)) setMovimientosApi(lista);
       })
       .catch(() => undefined);
 
@@ -196,1272 +189,1493 @@ export const InventarioGeneral: React.FC<{
     return () => window.removeEventListener("cesfam_filtro_navegacion", onFiltro);
   }, []);
 
-  // Estados del CRUD para Administrador
-  const [modalAbierto, setModalAbierto] = useState(false);
-  const [medicamentoEditando, setMedicamentoEditando] = useState<MedicamentoArsenal | null>(null);
-  const [modalEliminarAbierto, setModalEliminarAbierto] = useState(false);
-  const [medicamentoEliminar, setMedicamentoEliminar] = useState<MedicamentoArsenal | null>(null);
-
-  // Vista rápida de Lotes y Vencimientos FEFO (RF-05 / RF-07)
-  const [medicamentoLotesId, setMedicamentoLotesId] = useState<number | null>(null);
-  const [loteEnProcesoBaja, setLoteEnProcesoBaja] = useState<LoteFarmaceutico | null>(null);
-  const [tipoAccionBaja, setTipoAccionBaja] = useState<"BAJA_VENCIMIENTO" | "DEVOLUCION_PROVEEDOR">(
-    "BAJA_VENCIMIENTO"
+  const medDetalle = useMemo(
+    () => (medDetalleId !== null ? meds.find((m) => m.id === medDetalleId) ?? null : null),
+    [meds, medDetalleId]
   );
-  const [motivoBajaLote, setMotivoBajaLote] = useState("");
-
-  const medicamentoLotesActivo = useMemo(
-    () => (medicamentoLotesId !== null ? meds.find((m) => m.id === medicamentoLotesId) ?? null : null),
-    [meds, medicamentoLotesId]
-  );
-
-  // Campos del Formulario de Creación / Modificación
-  const [fNombre, setFNombre] = useState("");
-  const [fConcentracion, setFConcentracion] = useState("");
-  const [fForma, setFForma] = useState("Comprimido");
-  const [fCategoria, setFCategoria] = useState("Arsenal APS MINSAL");
-  const [fCodigoCenabast, setFCodigoCenabast] = useState("");
-  const [fDescripcion, setFDescripcion] = useState("");
-  const [fStockBodega, setFStockBodega] = useState(500);
-  const [fStockVitrina, setFStockVitrina] = useState(100);
-  const [fDiasVencer, setFDiasVencer] = useState(365);
-  const [fStockCritico, setFStockCritico] = useState(50);
-  const [fEsControlado, setFEsControlado] = useState(false);
-  const [fTipoControlado, setFTipoControlado] = useState<TipoControlISP>("NO_CONTROLADO");
-  const [fEsencialParo, setFEsencialParo] = useState(false);
-  const [fCadenaFrio, setFCadenaFrio] = useState(false);
-  const [fFotoUrl, setFFotoUrl] = useState<string>("");
-  const [formError, setFormError] = useState<string | null>(null);
-
-  // Stock en Carros Clínicos por medicamento
-  const stockEnCarrosPorMed = useMemo(() => {
-    const mapa: Record<number, number> = {};
-    for (const c of carros) {
-      for (const it of c.items) {
-        mapa[it.medicamentoId] = (mapa[it.medicamentoId] || 0) + it.actual;
-      }
-    }
-    return mapa;
-  }, [carros]);
-
-  // Cantidad disponible total por medicamento (Bodega + Vitrina + Carros)
-  const calcularStockDisponibleTotal = (m: MedicamentoArsenal): number => {
-    const bod = stockBodegaMed(m);
-    const vit = stockVitrinaMed(m);
-    const enCarros = stockEnCarrosPorMed[m.id] || 0;
-    return bod + vit + enCarros;
-  };
-
-  // 4 Vistas Superiores (KPIs exactos solicitados)
-  const kpis = useMemo(() => {
-    let totalUnidadesStock = 0;
-    let conStock = 0;
-    let alertaStock = 0;
-    let venceranEsteMes = 0;
-
-    for (const m of meds) {
-      const bod = stockBodegaMed(m);
-      const vit = stockVitrinaMed(m);
-      const enCarros = stockEnCarrosPorMed[m.id] || 0;
-      const tot = bod + vit + enCarros;
-
-      totalUnidadesStock += tot;
-      if (tot > 0) conStock++;
-
-      const sem = semaforoDeDias(menorDiasMed(m), bod + vit, m.stock_critico_alerta);
-      if (sem === "ROJO") alertaStock++;
-
-      const proxima = obtenerProximaCaducidad(m);
-      if (proxima.dias > 0 && proxima.dias <= 30) {
-        venceranEsteMes++;
-      }
-    }
-
-    return {
-      totalProductos: meds.length,
-      productosEnStock: conStock,
-      totalUnidadesStock,
-      alertaStock,
-      venceranEsteMes,
-    };
-  }, [meds, stockEnCarrosPorMed]);
-
-  // Filtro y ordenamiento estricto: De Mayor a Menor Stock Disponible Total
-  const productosOrdenados = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
-
-    const filtrados = meds.filter((m) => {
-      if (filtroCategoria !== "TODAS" && m.categoria_nombre !== filtroCategoria) return false;
-      if (!q) return true;
-      return (
-        m.nombre_generico.toLowerCase().includes(q) ||
-        m.concentracion.toLowerCase().includes(q) ||
-        m.categoria_nombre.toLowerCase().includes(q) ||
-        m.forma_farmaceutica.toLowerCase().includes(q) ||
-        m.codigo_cenabast.toLowerCase().includes(q) ||
-        m.lotes.some((l) => l.numero_lote.toLowerCase().includes(q))
-      );
-    });
-
-    // Ordenar estrictamente de mayor a menor stock disponible
-    return filtrados.sort((a, b) => {
-      return calcularStockDisponibleTotal(b) - calcularStockDisponibleTotal(a);
-    });
-  }, [meds, busqueda, filtroCategoria, stockEnCarrosPorMed]);
 
   const categoriasUnicas = useMemo(() => {
-    const nombres = new Set<string>(meds.map((m) => m.categoria_nombre));
-    categoriasApi.forEach((c) => nombres.add(c.nombre));
-    return ["TODAS", ...Array.from(nombres)];
+    const set = new Set<string>(meds.map((m) => m.categoria_nombre).filter(Boolean));
+    categoriasApi.forEach((c) => set.add(c.nombre));
+    return ["TODAS", ...Array.from(set).sort((a, b) => a.localeCompare(b, "es"))];
   }, [meds, categoriasApi]);
 
-  const guardarNuevaCategoria = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!catNombre.trim()) return;
-    const cod =
-      catCodigo.trim().toUpperCase() ||
-      `CAT-${catNombre.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10)}`;
-    try {
-      const creada = await crearCategoriaAPI({
-        codigo: cod,
-        nombre: catNombre.trim(),
-        descripcion: catDesc.trim() || `Categoría farmacológica ${catNombre.trim()}`,
-      });
-      setCategoriasApi((prev) => [...prev, creada]);
-    } catch {
-      setCategoriasApi((prev) => [
-        ...prev,
-        { id: Date.now(), codigo: cod, nombre: catNombre.trim(), descripcion: catDesc.trim() },
-      ]);
+  const kpis = useMemo(() => {
+    let optimos = 0;
+    let bajoMinimoOQuiebre = 0;
+    let lotesPorVencer90 = 0;
+    for (const m of meds) {
+      const tot = stockTotalMed(m);
+      if (tot <= m.stock_critico_alerta) bajoMinimoOQuiebre++;
+      else optimos++;
+      for (const l of m.lotes) {
+        if (
+          (!l.estado_lote || l.estado_lote === "DISPONIBLE") &&
+          l.stock_total > 0 &&
+          l.dias_para_vencer > 0 &&
+          l.dias_para_vencer <= 90
+        ) {
+          lotesPorVencer90++;
+        }
+      }
     }
-    setModalCategoriaAbierto(false);
-    setCatCodigo("");
-    setCatNombre("");
-    setCatDesc("");
-    avisar(`✓ Categoría "${catNombre.trim()}" registrada en el catálogo farmacológico.`);
-  };
+    return {
+      total: meds.length,
+      optimos,
+      bajoMinimoOQuiebre,
+      lotesPorVencer90,
+    };
+  }, [meds]);
 
-  const confirmarRecepcionNuevoLote = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!medicamentoLotesActivo || !nlNumero.trim()) return;
-    const lote = recepcionarNuevoLoteCRUD({
-      medicamentoId: medicamentoLotesActivo.id,
-      numeroLote: nlNumero.trim(),
-      fechaFabricacion: nlFechaFab,
-      fechaVencimiento: nlFechaVenc,
-      stockBodega: Math.max(0, nlStockBod),
-      stockVitrina: Math.max(0, nlStockVit),
-      guiaDespacho: nlGuia.trim(),
-    });
-    if (lote) {
-      avisar(
-        `✓ Lote ${lote.numero_lote} recepcionado (+${lote.stock_total} u.) y registrado en Kardex / PostgreSQL.`
-      );
-      setMostrarFormNuevoLote(false);
-      setNlNumero("");
-    }
-  };
+  const medsFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return meds
+      .filter((m) => {
+        if (filtroCategoria !== "TODAS" && m.categoria_nombre !== filtroCategoria) return false;
+        if (soloQuiebre && stockTotalMed(m) > m.stock_critico_alerta) return false;
+        if (soloControlados && !m.es_controlado) return false;
+        if (!q) return true;
+        return (
+          m.nombre_generico.toLowerCase().includes(q) ||
+          m.concentracion.toLowerCase().includes(q) ||
+          m.codigo_cenabast.toLowerCase().includes(q) ||
+          m.forma_farmaceutica.toLowerCase().includes(q) ||
+          m.categoria_nombre.toLowerCase().includes(q) ||
+          m.lotes.some((l) => l.numero_lote.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => a.nombre_generico.localeCompare(b.nombre_generico, "es"));
+  }, [meds, busqueda, filtroCategoria, soloQuiebre, soloControlados]);
 
-  // ==========================================
-  // MANEJADORES DE APERTURA DEL CRUD (ADMIN)
-  // ==========================================
-  const abrirModalCrear = () => {
-    setMedicamentoEditando(null);
+  // Lotes ordenados FEFO para el medicamento en detalle
+  const lotesOrdenadosFEFO = useMemo(() => {
+    if (!medDetalle) return [];
+    return [...medDetalle.lotes].sort((a, b) => a.dias_para_vencer - b.dias_para_vencer);
+  }, [medDetalle]);
+
+  const primerLoteHabilId = useMemo(() => {
+    const habil = lotesOrdenadosFEFO.find(
+      (l) =>
+        (!l.estado_lote || l.estado_lote === "DISPONIBLE") &&
+        l.dias_para_vencer > 0 &&
+        l.stock_total > 0
+    );
+    return habil?.id ?? null;
+  }, [lotesOrdenadosFEFO]);
+
+  // Kardex filtrado para el medicamento en detalle
+  const kardexMedicamento = useMemo(() => {
+    if (!medDetalle) return [];
+    return movimientosApi
+      .filter(
+        (k) =>
+          k.medicamento === medDetalle.id ||
+          k.medicamento_nombre.toLowerCase() === medDetalle.nombre_generico.toLowerCase()
+      )
+      .slice(0, 20);
+  }, [medDetalle, movimientosApi]);
+
+  // Handlers
+  const abrirModalCrearMed = () => {
+    setMedEditando(null);
+    setFCodigo(`FARMA-${String(meds.length + 1).padStart(3, "0")}`);
     setFNombre("");
     setFConcentracion("");
     setFForma("Comprimido");
-    setFCategoria("Arsenal APS MINSAL");
-    setFCodigoCenabast(`CEN-${Math.floor(10000 + Math.random() * 90000)}`);
-    setFDescripcion("Medicamento del arsenal farmacológico asistencial CESFAM.");
-    setFStockBodega(500);
-    setFStockVitrina(100);
-    setFDiasVencer(365);
-    setFStockCritico(50);
-    setFEsControlado(false);
-    setFTipoControlado("NO_CONTROLADO");
+    setFCategoria(categoriasUnicas.find((c) => c !== "TODAS") || "Arsenal Salón Universitario");
+    setFStockMin(50);
+    setFTipoControl("NO_CONTROLADO");
     setFEsencialParo(false);
     setFCadenaFrio(false);
-    setFFotoUrl("");
-    setFormError(null);
-    setModalAbierto(true);
+    setFDescripcion("");
+    setFStockBodInicial(200);
+    setFStockVitInicial(50);
+    setFDiasVencerInicial(365);
+    setErrorMedForm(null);
+    setModalMedAbierto(true);
   };
 
-  const abrirModalEditar = (m: MedicamentoArsenal) => {
-    setMedicamentoEditando(m);
+  const abrirModalEditarMed = (m: MedicamentoArsenal) => {
+    setMedEditando(m);
+    setFCodigo(m.codigo_cenabast);
     setFNombre(m.nombre_generico);
     setFConcentracion(m.concentracion);
     setFForma(m.forma_farmaceutica);
     setFCategoria(m.categoria_nombre);
-    setFCodigoCenabast(m.codigo_cenabast);
-    setFDescripcion(m.descripcion || "");
-    const primerLote =
-      m.lotes.find((l) => l.dias_para_vencer > 0 && (!l.estado_lote || l.estado_lote === "DISPONIBLE")) ??
-      m.lotes[0];
-    setFStockBodega(primerLote ? primerLote.stock_bodega : stockBodegaMed(m));
-    setFStockVitrina(primerLote ? primerLote.stock_vitrina : stockVitrinaMed(m));
-    setFDiasVencer(primerLote && primerLote.dias_para_vencer > 0 ? primerLote.dias_para_vencer : 365);
-    setFStockCritico(m.stock_critico_alerta);
-    setFEsControlado(m.es_controlado);
-    setFTipoControlado(m.tipo_controlado);
+    setFStockMin(m.stock_critico_alerta);
+    setFTipoControl(m.es_controlado ? m.tipo_controlado : "NO_CONTROLADO");
     setFEsencialParo(m.esencial_carro_paro);
     setFCadenaFrio(m.requiere_cadena_frio);
-    setFFotoUrl(m.foto_url || "");
-    setFormError(null);
-    setModalAbierto(true);
+    setFDescripcion(m.descripcion || "");
+    const loteRef = m.lotes[0];
+    setFStockBodInicial(loteRef ? loteRef.stock_bodega : stockBodegaMed(m));
+    setFStockVitInicial(loteRef ? loteRef.stock_vitrina : stockVitrinaMed(m));
+    setFDiasVencerInicial(loteRef && loteRef.dias_para_vencer > 0 ? loteRef.dias_para_vencer : 365);
+    setErrorMedForm(null);
+    setModalMedAbierto(true);
   };
 
-  const abrirModalConfirmarEliminar = (m: MedicamentoArsenal) => {
-    setMedicamentoEliminar(m);
-    setModalEliminarAbierto(true);
-  };
-
-  const ejecutarEliminar = () => {
-    if (!medicamentoEliminar) return;
-    eliminarMedicamentoCRUD(medicamentoEliminar.id);
-    avisar(`✓ Producto "${medicamentoEliminar.nombre_generico}" eliminado del inventario.`);
-    setModalEliminarAbierto(false);
-    setMedicamentoEliminar(null);
-  };
-
-  const guardarProductoFormulario = (e: React.FormEvent) => {
+  const guardarMedicamento = (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError(null);
-
-    if (!fNombre.trim()) {
-      setFormError("El nombre genérico del medicamento es obligatorio.");
-      return;
-    }
-    if (!fConcentracion.trim()) {
-      setFormError("La concentración es obligatoria (ej: 500 mg, 1 mg/mL).");
+    setErrorMedForm(null);
+    if (!fNombre.trim() || !fConcentracion.trim()) {
+      setErrorMedForm("Complete el nombre genérico (DCI) y la concentración.");
       return;
     }
 
+    const esControlado = fTipoControl !== "NO_CONTROLADO";
     const payload: NuevoMedicamentoInput = {
       nombre_generico: fNombre.trim(),
       concentracion: fConcentracion.trim(),
       forma_farmaceutica: fForma.trim() || "Comprimido",
-      categoria_nombre: fCategoria.trim() || "Arsenal APS MINSAL",
-      codigo_cenabast: fCodigoCenabast.trim() || `CEN-${Math.floor(10000 + Math.random() * 90000)}`,
-      descripcion: fDescripcion.trim() || "Medicamento del arsenal farmacológico asistencial CESFAM.",
-      foto_url: fFotoUrl || undefined,
-      stock_bodega: Math.max(0, Number(fStockBodega)),
-      stock_vitrina: Math.max(0, Number(fStockVitrina)),
-      dias_para_vencer: Math.max(1, Number(fDiasVencer)),
-      stock_critico_alerta: Math.max(1, Number(fStockCritico)),
-      es_controlado: fEsControlado,
-      tipo_controlado: fEsControlado ? fTipoControlado : "NO_CONTROLADO",
+      categoria_nombre: fCategoria.trim() || "Arsenal Salón Universitario",
+      codigo_cenabast: fCodigo.trim() || `FARMA-${Date.now().toString().slice(-4)}`,
+      descripcion:
+        fDescripcion.trim() || "Medicamento del inventario del salón de práctica universitario.",
+      stock_bodega: Math.max(0, Number(fStockBodInicial)),
+      stock_vitrina: Math.max(0, Number(fStockVitInicial)),
+      dias_para_vencer: Math.max(1, Number(fDiasVencerInicial)),
+      stock_critico_alerta: Math.max(1, Number(fStockMin)),
+      es_controlado: esControlado,
+      tipo_controlado: fTipoControl,
       esencial_carro_paro: fEsencialParo,
       requiere_cadena_frio: fCadenaFrio,
     };
 
-    if (medicamentoEditando) {
-      actualizarMedicamentoCRUD(medicamentoEditando.id, payload);
-      avisar(`✓ Producto "${payload.nombre_generico}" modificado exitosamente.`);
+    if (medEditando) {
+      actualizarMedicamentoCRUD(medEditando.id, payload);
+      registrarEventoAuditoriaLocal({
+        operacion: "Actualización en Arsenal Farmacológico",
+        registroAfectado: `${payload.nombre_generico} ${payload.concentracion} (${payload.codigo_cenabast})`,
+        entidad: "Medicamento",
+        rolOverride: rol,
+        detalle: {
+          codigo: payload.codigo_cenabast,
+          categoria: payload.categoria_nombre,
+          stock_minimo: payload.stock_critico_alerta,
+          control_isp: payload.tipo_controlado,
+        },
+      });
+      avisar(`Medicamento "${payload.nombre_generico}" actualizado correctamente.`);
     } else {
       crearMedicamentoCRUD(payload);
-      avisar(`✓ Producto "${payload.nombre_generico}" creado y agregado al inventario.`);
+      registrarEventoAuditoriaLocal({
+        operacion: "Ingreso de Medicamento al Arsenal Farmacológico",
+        registroAfectado: `${payload.nombre_generico} ${payload.concentracion} (${payload.codigo_cenabast})`,
+        entidad: "Medicamento",
+        rolOverride: rol,
+        detalle: {
+          codigo: payload.codigo_cenabast,
+          categoria: payload.categoria_nombre,
+          stock_inicial: payload.stock_bodega + payload.stock_vitrina,
+          control_isp: payload.tipo_controlado,
+        },
+      });
+      avisar(`Medicamento "${payload.nombre_generico}" incorporado al arsenal.`);
     }
 
-    setModalAbierto(false);
-    setMedicamentoEditando(null);
+    setModalMedAbierto(false);
+    setMedEditando(null);
   };
 
-  const confirmarBajaODevolucionLote = (e: React.FormEvent) => {
+  const abrirModalIngresarLote = (medIdPre?: number) => {
+    setNlMedId(medIdPre ?? medDetalle?.id ?? meds[0]?.id ?? 0);
+    setNlNumero(`LOT-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`);
+    setNlGuia(`GD-CEN-${String(Math.floor(1000 + Math.random() * 9000))}`);
+    setNlFechaFab(enDias(-60));
+    setNlFechaVec(enDias(365));
+    setNlStockBod(100);
+    setNlStockVit(20);
+    setModalLoteAbierto(true);
+  };
+
+  const confirmarIngresarLote = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!medicamentoLotesActivo || !loteEnProcesoBaja) return;
-
-    const responsable =
-      usuarioLogueado?.nombre_completo?.trim() || "Q.F. Nataly Caamaño Vega";
-
-    const resultado = registrarBajaODevolucionLote({
-      medicamentoId: medicamentoLotesActivo.id,
-      loteId: loteEnProcesoBaja.id,
-      tipoAccion: tipoAccionBaja,
-      responsable,
-      observacion: motivoBajaLote,
-    });
-
-    if (resultado) {
-      avisar(
-        `✓ ${
-          tipoAccionBaja === "DEVOLUCION_PROVEEDOR" ? "Devolución" : "Baja sanitaria"
-        } registrada para lote ${resultado.numeroLote} (${resultado.unidadesRetiradas} u. descontadas · Folio ${resultado.folioActa}).`
-      );
+    if (!nlMedId || !nlNumero.trim()) {
+      avisar("Seleccione un medicamento e ingrese el número de lote.");
+      return;
     }
-    setLoteEnProcesoBaja(null);
-    setMotivoBajaLote("");
+    const lote = recepcionarNuevoLoteCRUD({
+      medicamentoId: nlMedId,
+      numeroLote: nlNumero.trim().toUpperCase(),
+      fechaFabricacion: nlFechaFab,
+      fechaVencimiento: nlFechaVec,
+      stockBodega: Math.max(0, Number(nlStockBod)),
+      stockVitrina: Math.max(0, Number(nlStockVit)),
+      guiaDespacho: nlGuia.trim() || "INGRESO-MANUAL",
+    });
+    if (lote) {
+      const medObj = meds.find((m) => m.id === nlMedId);
+      registrarEventoAuditoriaLocal({
+        operacion: "Ingreso de Lote FEFO al Arsenal",
+        registroAfectado: `Lote ${lote.numero_lote} · ${medObj?.nombre_generico || "Medicamento"} (+${lote.stock_total} u.)`,
+        entidad: "Lote",
+        rolOverride: rol,
+        detalle: {
+          numero_lote: lote.numero_lote,
+          vencimiento: lote.fecha_vencimiento,
+          bodega: lote.stock_bodega,
+          vitrina: lote.stock_vitrina,
+        },
+      });
+      avisar(`Lote ${lote.numero_lote} ingresado (+${lote.stock_total} unidades).`);
+      setModalLoteAbierto(false);
+    }
   };
 
-  return (
-    <>
-      <PageTitle
-        icon={<Boxes />}
-        title="Consulta de Stock de Productos"
-        subtitle="Catálogo completo de medicamentos ordenados de mayor a menor stock disponible"
-      />
+  const confirmarTraspaso = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!medDetalle) return;
+    const dispBodega = stockBodegaHabilMed(medDetalle);
+    const cant = Math.min(dispBodega, Math.max(1, Number(traspasoCant)));
+    if (dispBodega <= 0) {
+      avisar("No hay stock hábil en Bodega para traspasar a Vitrina.");
+      return;
+    }
+    setTraspasando(true);
+    try {
+      await traspasarBodegaVitrinaAPI(medDetalle.id, cant, traspasoRef.trim() || "TRASPASO-FEFO");
+      await sincronizarEstadoConBackend();
+      registrarEventoAuditoriaLocal({
+        operacion: "Traspaso de Stock Bodega a Vitrina (FEFO)",
+        registroAfectado: `${medDetalle.nombre_generico} ${medDetalle.concentracion} (${cant} u.)`,
+        entidad: "MovimientoInventario",
+        rolOverride: rol,
+        detalle: {
+          medicamento: medDetalle.nombre_generico,
+          cantidad: cant,
+          referencia: traspasoRef.trim() || "TRASPASO-FEFO",
+        },
+      });
+      avisar(`Se traspasaron ${cant} unidades de Bodega a Vitrina (FEFO).`);
+      setModalTraspasoAbierto(false);
+    } catch (err) {
+      avisar(err instanceof Error ? err.message : "No fue posible ejecutar el traspaso.");
+    } finally {
+      setTraspasando(false);
+    }
+  };
 
-      <HelpBanner
-        titulo="Consulta de Stock y Gestión de Lotes"
-        pasos={[
-          "Los productos se muestran ordenados de mayor a menor stock disponible con íconos claros según su presentación.",
-          "Pulse 'Ver Lotes' en cualquier medicamento para revisar sus lotes individuales, ubicación y fechas de vencimiento.",
-          "En lotes vencidos o próximos a vencer puede registrar directamente su Baja o Devolución en un paso.",
-        ]}
-      />
+  const confirmarBajaLote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!medDetalle || !loteBaja) return;
+    const resp =
+      usuarioLogueado?.nombre_completo?.trim() || usuarioLogueado?.username || "Q.F. Responsable";
+    const ok = registrarBajaODevolucionLote({
+      medicamentoId: medDetalle.id,
+      loteId: loteBaja.id,
+      tipoAccion: tipoBaja,
+      responsable: resp,
+      observacion: motivoBaja.trim() || "Gestión sanitaria de lote FEFO",
+    });
+    if (ok) {
+      registrarEventoAuditoriaLocal({
+        operacion:
+          tipoBaja === "BAJA_VENCIMIENTO"
+            ? "Baja / Cuarentena de Lote"
+            : "Devolución de Lote a Proveedor",
+        registroAfectado: `Lote ${loteBaja.numero_lote} · ${medDetalle.nombre_generico}`,
+        entidad: "Lote",
+        rolOverride: rol,
+        detalle: {
+          numero_lote: loteBaja.numero_lote,
+          motivo: motivoBaja.trim(),
+        },
+      });
+      avisar(`Lote ${loteBaja.numero_lote} actualizado correctamente.`);
+      setLoteBaja(null);
+      setMotivoBaja("");
+    }
+  };
 
-      {/* ============================================================================== */}
-      {/* 4 VISTAS SUPERIORES DE INDICADORES (SOLO LAS 4 SOLICITADAS)                     */}
-      {/* ============================================================================== */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* 1. Total Productos */}
-        <div className="card border-2 border-[#F5C2C6] bg-[#FCF0F1] p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#9E0E15]">
-            <Boxes size={16} aria-hidden />
-            <span>Total Productos</span>
-          </p>
-          <p className="mt-1 text-3xl font-black text-[#9E0E15]">{kpis.totalProductos}</p>
-          <p className="text-xs font-semibold text-slate-600">Medicamentos en catálogo CESFAM</p>
-        </div>
+  const confirmarEliminarMed = () => {
+    if (!medEliminar) return;
+    eliminarMedicamentoCRUD(medEliminar.id);
+    registrarEventoAuditoriaLocal({
+      operacion: "Eliminación de Medicamento del Arsenal",
+      registroAfectado: `${medEliminar.nombre_generico} (${medEliminar.codigo_cenabast})`,
+      entidad: "Medicamento",
+      rolOverride: rol,
+    });
+    avisar(`Medicamento "${medEliminar.nombre_generico}" eliminado del arsenal.`);
+    if (medDetalleId === medEliminar.id) setMedDetalleId(null);
+    setMedEliminar(null);
+  };
 
-        {/* 2. Productos en stock */}
-        <div className="card border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-slate-600">
-            <PackageCheck size={16} className="text-emerald-600" aria-hidden />
-            <span>Productos en stock</span>
-          </p>
-          <p className="mt-1 text-3xl font-extrabold text-slate-900">
-            {kpis.productosEnStock}
-            <span className="ml-1 text-sm font-bold text-slate-500">productos</span>
-          </p>
-          <p className="text-xs font-medium text-slate-500">
-            {kpis.totalUnidadesStock.toLocaleString("es-CL")} unidades disponibles
-          </p>
-        </div>
+  // =========================================================================
+  // VISTA DE DETALLE: FICHA DEL MEDICAMENTO, LOTES FEFO Y KARDEX
+  // =========================================================================
+  if (medDetalle) {
+    const est = estadoStockMed(medDetalle);
+    const vit = stockVitrinaMed(medDetalle);
+    const bod = stockBodegaMed(medDetalle);
+    const tot = vit + bod;
+    const ctrlLabel = etiquetaControlISP(medDetalle.tipo_controlado, medDetalle.es_controlado);
 
-        {/* 3. Alerta de stock */}
-        <div className="card border-2 border-orange-400 bg-orange-50/70 p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-sm font-black uppercase text-orange-950">
-            <AlertTriangle size={18} className="text-orange-600" aria-hidden />
-            <span>Alerta de stock</span>
-          </p>
-          <p className="mt-1 flex items-baseline gap-2 text-3xl font-black text-orange-950">
-            <span>{kpis.alertaStock}</span>
-            <span className="text-sm font-bold text-orange-800">en umbral crítico</span>
-          </p>
-          <p className="text-sm font-medium text-orange-900">Monitoreo asistencial FEFO</p>
-        </div>
-
-        {/* 4. Productos que vencerán este mes */}
-        <div className="card border-2 border-amber-400 bg-amber-50/70 p-4 shadow-sm">
-          <p className="flex items-center gap-1.5 text-sm font-black uppercase text-amber-950">
-            <Calendar size={18} className="text-amber-600" aria-hidden />
-            <span>Productos que venceran este mes</span>
-          </p>
-          <p className="mt-1 flex items-baseline gap-2 text-3xl font-black text-amber-950">
-            <span>{kpis.venceranEsteMes}</span>
-            <span className="text-sm font-bold text-amber-800">lotes ≤ 30 días</span>
-          </p>
-          <p className="text-sm font-medium text-amber-900">Requiere rotación prioritaria</p>
-        </div>
-      </div>
-
-      {/* ============================================================================== */}
-      {/* BARRA DE HERRAMIENTAS: BUSCADOR + BOTÓN CRUD ADMINISTRADOR                     */}
-      {/* ============================================================================== */}
-      <div className="card mb-6 flex flex-wrap items-center justify-between gap-4 p-4 shadow-sm">
-        <div className="relative flex-1 min-w-[260px]">
-          <Search className="pointer-events-none absolute left-3.5 top-3.5 text-slate-400" size={20} aria-hidden />
-          <input
-            type="search"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Buscar medicamento por nombre, concentración, categoría o CENABAST..."
-            className="input pl-11 text-base font-semibold"
-          />
-        </div>
-
-        <select
-          value={filtroCategoria}
-          onChange={(e) => setFiltroCategoria(e.target.value)}
-          aria-label="Filtrar por categoría farmacológica"
-          className="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-800 focus:border-[#C4121A] focus:outline-none"
-        >
-          {categoriasUnicas.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat === "TODAS" ? "Todas las categorías" : cat}
-            </option>
-          ))}
-        </select>
-
-        {esPersonalFarmacia && (
-          <button
-            type="button"
-            onClick={() => setModalCategoriaAbierto(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-black text-slate-800 hover:border-[#C4121A] hover:bg-red-50 transition"
-          >
-            <Layers size={15} className="text-[#C4121A]" />
-            <span>+ Nueva Categoría</span>
-          </button>
-        )}
-
-        {/* BOTÓN CRUD EXCLUSIVO ADMINISTRADOR */}
-        {esAdmin && (
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-[#C4121A]">
-              <Shield size={14} /> Modo Administrador
-            </span>
+    return (
+      <div className="space-y-5 pb-10">
+        {/* Botón volver + Encabezado */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
             <button
               type="button"
-              onClick={abrirModalCrear}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#C4121A] px-5 py-3 text-sm font-black text-white shadow-md hover:bg-[#9E0E15] transition"
+              onClick={() => setMedDetalleId(null)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[#B71C1C]"
             >
-              <PackagePlus size={18} aria-hidden />
-              <span>+ Agregar Producto al Catálogo</span>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Volver al Arsenal Farmacológico
+            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Pill className="h-6 w-6 text-[#B71C1C]" aria-hidden />
+              <h1 className="text-xl font-black text-slate-900 sm:text-2xl">
+                {medDetalle.nombre_generico} {medDetalle.concentracion}
+              </h1>
+              <span className="rounded-md bg-rose-50 px-2 py-0.5 font-mono text-xs font-bold text-[#B71C1C]">
+                {medDetalle.codigo_cenabast}
+              </span>
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-black ${est.clase}`}>
+                STOCK {est.etiqueta}
+              </span>
+              {ctrlLabel && (
+                <span className="rounded bg-[#B71C1C] px-2 py-0.5 text-[10px] font-black text-white">
+                  {ctrlLabel}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Ficha técnica, control de lotes FEFO, traspasos Bodega → Vitrina y kardex de movimientos
+            </p>
+          </div>
+
+          {puedeEditar && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => abrirModalEditarMed(medDetalle)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                Editar Ficha
+              </button>
+              <button
+                type="button"
+                onClick={() => abrirModalIngresarLote(medDetalle.id)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100/70"
+              >
+                <PackagePlus className="h-3.5 w-3.5" />
+                Ingresar Lote Manual
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTraspasoCant(Math.min(20, Math.max(1, stockBodegaHabilMed(medDetalle))));
+                  setModalTraspasoAbierto(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#B71C1C] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#991515]"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                Traspasar Bodega → Vitrina
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Grilla Ficha + Lotes + Kardex */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Izquierda: Especificaciones */}
+          <div className="lg:col-span-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="text-[11px] font-black uppercase tracking-wider text-[#B71C1C]">
+                Especificaciones del Fármaco
+              </div>
+
+              <dl className="mt-4 space-y-2.5 text-sm">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Código Interno:</dt>
+                  <dd className="font-mono font-bold text-[#B71C1C]">{medDetalle.codigo_cenabast}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Nombre Genérico (DCI):</dt>
+                  <dd className="text-right font-semibold text-slate-900">
+                    {medDetalle.nombre_generico}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Concentración:</dt>
+                  <dd className="font-semibold text-slate-800">{medDetalle.concentracion}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Forma Farmacéutica:</dt>
+                  <dd className="font-semibold text-slate-800">{medDetalle.forma_farmaceutica}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-slate-500">Categoría:</dt>
+                  <dd>
+                    <span className="rounded-md bg-slate-700 px-2 py-0.5 text-[11px] font-bold text-white">
+                      {medDetalle.categoria_nombre}
+                    </span>
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Control ISP:</dt>
+                  <dd className="font-semibold text-slate-800">
+                    {ctrlLabel || "Receta Simple / Crónica"}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="my-4 border-t border-slate-100" />
+
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-bold text-slate-700">Stock Total Vigente:</span>
+                <span
+                  className={`text-3xl font-black ${
+                    tot <= 0
+                      ? "text-red-600"
+                      : tot <= medDetalle.stock_critico_alerta
+                      ? "text-amber-600"
+                      : "text-emerald-600"
+                  }`}
+                >
+                  {tot}
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                <div className="pr-3">
+                  <div className="text-slate-500">Vitrina</div>
+                  <div className="mt-0.5 text-sm font-black text-slate-900">{vit} unid.</div>
+                </div>
+                <div className="pl-3">
+                  <div className="text-slate-500">Bodega</div>
+                  <div className="mt-0.5 text-sm font-black text-slate-900">{bod} unid.</div>
+                </div>
+              </div>
+
+              <div className="mt-3 flex justify-between text-xs text-slate-500">
+                <span>Umbral Mínimo (Alerta Quiebre):</span>
+                <span className="font-bold text-slate-800">
+                  {medDetalle.stock_critico_alerta} unid.
+                </span>
+              </div>
+
+              {puedeEliminar && (
+                <button
+                  type="button"
+                  onClick={() => setMedEliminar(medDetalle)}
+                  className="mt-5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50/50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100/70"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Eliminar del Arsenal
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Derecha: Lotes FEFO + Kardex */}
+          <div className="space-y-5 lg:col-span-8">
+            {/* Lotes Registrados */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-5 py-3.5">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                  <Layers className="h-4 w-4 text-[#B71C1C]" />
+                  Lotes Registrados (Ordenados por Vencimiento Más Próximo)
+                </div>
+                <span className="text-xs text-slate-500">
+                  {lotesOrdenadosFEFO.length}{" "}
+                  {lotesOrdenadosFEFO.length === 1 ? "lote" : "lotes"}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-white text-[11px] font-bold uppercase text-slate-500">
+                      <th className="px-4 py-3">N° Lote</th>
+                      <th className="px-4 py-3">Stock (Vit / Bod)</th>
+                      <th className="px-4 py-3">Vencimiento</th>
+                      <th className="px-4 py-3">Días</th>
+                      <th className="px-4 py-3">Semáforo</th>
+                      <th className="px-4 py-3">Prioridad FEFO</th>
+                      {puedeEditar && <th className="px-4 py-3 text-right">Acción</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {lotesOrdenadosFEFO.length === 0 ? (
+                      <tr>
+                        <td colSpan={puedeEditar ? 7 : 6} className="px-4 py-8 text-center text-slate-400">
+                          No hay lotes registrados para este medicamento.
+                        </td>
+                      </tr>
+                    ) : (
+                      lotesOrdenadosFEFO.map((l) => {
+                        const esPrimero = l.id === primerLoteHabilId;
+                        const sem = semaforoLote(l);
+                        return (
+                          <tr
+                            key={l.id}
+                            className={esPrimero ? "bg-emerald-50/60" : "hover:bg-slate-50"}
+                          >
+                            <td className="px-4 py-3 font-mono font-bold text-[#B71C1C]">
+                              {l.numero_lote}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="font-bold text-slate-900">{l.stock_total}</span>
+                              <span className="ml-1.5 text-slate-500">
+                                (Vit: {l.stock_vitrina} · Bod: {l.stock_bodega})
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-slate-700">
+                              {formatearFecha(l.fecha_vencimiento)}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-800">
+                              {l.dias_para_vencer <= 0 ? "Vencido" : `${l.dias_para_vencer}d`}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={`rounded px-2 py-0.5 text-[10px] font-black ${sem.clase}`}>
+                                {sem.texto}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              {esPrimero ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 text-[11px] font-black text-emerald-700">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  1° FEFO
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">En cola</span>
+                              )}
+                            </td>
+                            {puedeEditar && (
+                              <td className="px-4 py-3 text-right">
+                                {(!l.estado_lote || l.estado_lote === "DISPONIBLE") && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLoteBaja(l);
+                                      setTipoBaja(
+                                        l.dias_para_vencer <= 0
+                                          ? "BAJA_VENCIMIENTO"
+                                          : "DEVOLUCION_PROVEEDOR"
+                                      );
+                                      setMotivoBaja("");
+                                    }}
+                                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:border-red-200 hover:text-red-700"
+                                  >
+                                    Baja / Dev.
+                                  </button>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Kardex de Movimientos */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-5 py-3.5">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                  <History className="h-4 w-4 text-[#B71C1C]" />
+                  Kardex de Movimientos del Medicamento
+                </div>
+                <span className="text-xs text-slate-500">
+                  {kardexMedicamento.length} movimientos recientes
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-white text-[11px] font-bold uppercase text-slate-500">
+                      <th className="px-4 py-3">Fecha</th>
+                      <th className="px-4 py-3">Tipo Movimiento</th>
+                      <th className="px-4 py-3">Lote</th>
+                      <th className="px-4 py-3">Cantidad</th>
+                      <th className="px-4 py-3">Detalle / Motivo</th>
+                      <th className="px-4 py-3">Operador</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {kardexMedicamento.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                          Aún no hay movimientos registrados en el Kardex para este fármaco.
+                        </td>
+                      </tr>
+                    ) : (
+                      kardexMedicamento.map((k) => (
+                        <tr key={k.id} className="hover:bg-slate-50">
+                          <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600">
+                            {new Date(k.fecha_movimiento).toLocaleString("es-CL")}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-black ${
+                                k.tipo_movimiento.includes("INGRESO")
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : k.tipo_movimiento.includes("DISPENSACION") ||
+                                    k.tipo_movimiento.includes("BAJA")
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-blue-100 text-blue-800"
+                              }`}
+                            >
+                              {k.tipo_movimiento.replace(/_/g, " ")}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono font-semibold text-[#B71C1C]">
+                            {k.numero_lote}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">{k.cantidad} u.</td>
+                          <td className="px-4 py-3 text-slate-600">
+                            {k.ubicacion_origen} → {k.ubicacion_destino}
+                            {k.referencia_operacion ? ` · ${k.referencia_operacion}` : ""}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-slate-700">
+                            {k.usuario_responsable_nombre || "Funcionario CESFAM"}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Modales compartidos */}
+        {renderModales()}
+      </div>
+    );
+  }
+
+  function renderModales() {
+    return (
+      <>
+        {/* Modal Crear / Editar Medicamento */}
+        {modalMedAbierto && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+            onClick={() => setModalMedAbierto(false)}
+          >
+            <div
+              className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white">
+                <div className="flex items-center gap-2.5">
+                  <Edit3 className="h-5 w-5 text-red-400" />
+                  <h2 className="text-base font-bold">
+                    {medEditando
+                      ? "Editar Medicamento o Insumo del Arsenal"
+                      : "Nuevo Medicamento o Insumo del Arsenal"}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalMedAbierto(false)}
+                  className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={guardarMedicamento} className="space-y-4 p-5 text-sm">
+                {errorMedForm && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                    {errorMedForm}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Código Interno
+                    </label>
+                    <input
+                      type="text"
+                      value={fCodigo}
+                      onChange={(e) => setFCodigo(e.target.value)}
+                      placeholder="Ej: FARMA-001"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Nombre Genérico (DCI) *
+                    </label>
+                    <input
+                      type="text"
+                      value={fNombre}
+                      onChange={(e) => setFNombre(e.target.value)}
+                      placeholder="Ej: Adrenalina (Epinefrina)"
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Concentración *
+                    </label>
+                    <input
+                      type="text"
+                      value={fConcentracion}
+                      onChange={(e) => setFConcentracion(e.target.value)}
+                      placeholder="Ej: 500 mg o 1 mg/mL"
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Forma Farmacéutica *
+                    </label>
+                    <input
+                      type="text"
+                      value={fForma}
+                      onChange={(e) => setFForma(e.target.value)}
+                      placeholder="Ej: Comprimido, Ampolla 1 mL"
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Categoría *
+                    </label>
+                    <input
+                      type="text"
+                      list="lista-categorias-arsenal"
+                      value={fCategoria}
+                      onChange={(e) => setFCategoria(e.target.value)}
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                    <datalist id="lista-categorias-arsenal">
+                      {categoriasUnicas
+                        .filter((c) => c !== "TODAS")
+                        .map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                    </datalist>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Stock Mínimo (Alerta) *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={fStockMin}
+                      onChange={(e) => setFStockMin(Number(e.target.value))}
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Control Normativo (D.S. 404 / 405)
+                    </label>
+                    <select
+                      value={fTipoControl}
+                      onChange={(e) => setFTipoControl(e.target.value as TipoControlISP)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                    >
+                      <option value="NO_CONTROLADO">
+                        No controlado (Receta Simple / Crónica)
+                      </option>
+                      <option value="PSICOTROPICO">
+                        D.S. 405 — Psicotrópico (Receta Retenida)
+                      </option>
+                      <option value="ESTUPEFACIENTE">
+                        D.S. 404 — Estupefaciente (Receta Cheque)
+                      </option>
+                    </select>
+                  </div>
+                </div>
+
+                {!medEditando && (
+                  <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Stock Inicial Bodega
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={fStockBodInicial}
+                        onChange={(e) => setFStockBodInicial(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Stock Inicial Vitrina
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={fStockVitInicial}
+                        onChange={(e) => setFStockVitInicial(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-600">
+                        Vigencia Lote Inicial (días)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={fDiasVencerInicial}
+                        onChange={(e) => setFDiasVencerInicial(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-5 pt-1">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={fEsencialParo}
+                      onChange={(e) => setFEsencialParo(e.target.checked)}
+                      className="rounded border-slate-300 text-[#B71C1C]"
+                    />
+                    Esencial en Carro de Paro
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={fCadenaFrio}
+                      onChange={(e) => setFCadenaFrio(e.target.checked)}
+                      className="rounded border-slate-300 text-[#B71C1C]"
+                    />
+                    Requiere Cadena de Frío (2°C – 8°C)
+                  </label>
+                </div>
+
+                <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setModalMedAbierto(false)}
+                    className="rounded-xl bg-slate-600 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#B71C1C] px-4 py-2 text-xs font-bold text-white hover:bg-[#991515]"
+                  >
+                    <Save className="h-4 w-4" />
+                    Guardar Cambios
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Ingresar Lote FEFO */}
+        {modalLoteAbierto && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+            onClick={() => setModalLoteAbierto(false)}
+          >
+            <div
+              className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white">
+                <div className="flex items-center gap-2">
+                  <PackagePlus className="h-5 w-5 text-blue-400" />
+                  <h2 className="text-base font-bold">Ingresar Lote FEFO</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalLoteAbierto(false)}
+                  className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={confirmarIngresarLote} className="space-y-4 p-5 text-sm">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Medicamento del Arsenal *
+                  </label>
+                  <select
+                    value={nlMedId}
+                    onChange={(e) => setNlMedId(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#B71C1C] focus:outline-none"
+                  >
+                    {meds.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.nombre_generico} {m.concentracion} ({m.codigo_cenabast})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">N° Lote *</label>
+                    <input
+                      type="text"
+                      value={nlNumero}
+                      onChange={(e) => setNlNumero(e.target.value)}
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm uppercase focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Guía de Despacho
+                    </label>
+                    <input
+                      type="text"
+                      value={nlGuia}
+                      onChange={(e) => setNlGuia(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm focus:border-[#B71C1C] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Fecha Fabricación
+                    </label>
+                    <input
+                      type="date"
+                      value={nlFechaFab}
+                      onChange={(e) => setNlFechaFab(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Fecha Vencimiento *
+                    </label>
+                    <input
+                      type="date"
+                      value={nlFechaVec}
+                      onChange={(e) => setNlFechaVec(e.target.value)}
+                      required
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Unidades a Bodega
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={nlStockBod}
+                      onChange={(e) => setNlStockBod(Number(e.target.value))}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Unidades a Vitrina
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={nlStockVit}
+                      onChange={(e) => setNlStockVit(Number(e.target.value))}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setModalLoteAbierto(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#B71C1C] px-4 py-2 text-xs font-bold text-white hover:bg-[#991515]"
+                  >
+                    Registrar Lote FEFO
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Traspaso Bodega -> Vitrina */}
+        {modalTraspasoAbierto && medDetalle && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+            onClick={() => setModalTraspasoAbierto(false)}
+          >
+            <div
+              className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white">
+                <div className="flex items-center gap-2">
+                  <ArrowRightLeft className="h-5 w-5 text-red-400" />
+                  <h2 className="text-base font-bold">Traspasar Bodega → Vitrina</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalTraspasoAbierto(false)}
+                  className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <form onSubmit={confirmarTraspaso} className="space-y-4 p-5 text-sm">
+                <div className="rounded-xl bg-slate-50 p-3 text-xs">
+                  <div className="font-bold text-slate-900">
+                    {medDetalle.nombre_generico} {medDetalle.concentracion}
+                  </div>
+                  <div className="mt-1 text-slate-600">
+                    Disponible en Bodega hábil:{" "}
+                    <strong>{stockBodegaHabilMed(medDetalle)} unid.</strong>
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">
+                    Cantidad a traspasar (FEFO) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={Math.max(1, stockBodegaHabilMed(medDetalle))}
+                    value={traspasoCant}
+                    onChange={(e) => setTraspasoCant(Number(e.target.value))}
+                    required
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Referencia</label>
+                  <input
+                    type="text"
+                    value={traspasoRef}
+                    onChange={(e) => setTraspasoRef(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setModalTraspasoAbierto(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={traspasando}
+                    className="rounded-xl bg-[#B71C1C] px-4 py-2 text-xs font-bold text-white hover:bg-[#991515] disabled:opacity-60"
+                  >
+                    {traspasando ? "Traspasando..." : "Confirmar Traspaso"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Baja / Devolución de Lote */}
+        {loteBaja && medDetalle && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+            onClick={() => setLoteBaja(null)}
+          >
+            <div
+              className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white">
+                <h2 className="text-base font-bold">Gestión de Lote {loteBaja.numero_lote}</h2>
+                <button
+                  type="button"
+                  onClick={() => setLoteBaja(null)}
+                  className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <form onSubmit={confirmarBajaLote} className="space-y-4 p-5 text-sm">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Acción</label>
+                  <select
+                    value={tipoBaja}
+                    onChange={(e) =>
+                      setTipoBaja(e.target.value as "BAJA_VENCIMIENTO" | "DEVOLUCION_PROVEEDOR")
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="BAJA_VENCIMIENTO">Baja / Cuarentena por Vencimiento</option>
+                    <option value="DEVOLUCION_PROVEEDOR">Devolución a Proveedor / CENABAST</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Motivo *</label>
+                  <textarea
+                    rows={3}
+                    value={motivoBaja}
+                    onChange={(e) => setMotivoBaja(e.target.value)}
+                    required
+                    placeholder="Indique motivo sanitario o número de acta..."
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLoteBaja(null)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#B71C1C] px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Confirmar
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Confirmar Eliminación */}
+        {medEliminar && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+            onClick={() => setMedEliminar(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="text-base font-black text-slate-900">¿Eliminar del Arsenal?</h3>
+              <p className="mt-2 text-sm text-slate-600">
+                Se eliminará <strong>{medEliminar.nombre_generico}</strong> (
+                {medEliminar.codigo_cenabast}) del catálogo activo.
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMedEliminar(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmarEliminarMed}
+                  className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // =========================================================================
+  // VISTA PRINCIPAL: ARSENAL FARMACOLÓGICO
+  // =========================================================================
+  return (
+    <div className="space-y-5 pb-10">
+      {/* Encabezado */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2.5 text-2xl font-black text-slate-900">
+            <Pill className="h-7 w-7 text-[#B71C1C]" aria-hidden />
+            Arsenal Farmacológico
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Catálogo oficial de medicamentos e insumos clínicos, control de stock mínimo y lotes FEFO
+          </p>
+        </div>
+
+        {puedeEditar && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => abrirModalIngresarLote()}
+              className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs font-bold text-blue-700 hover:bg-blue-100/70"
+            >
+              <PackagePlus className="h-4 w-4" />
+              Ingresar Lote FEFO
+            </button>
+            <button
+              type="button"
+              onClick={abrirModalCrearMed}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#B71C1C] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#991515]"
+            >
+              <Plus className="h-4 w-4" />
+              Nuevo Medicamento / Insumo
             </button>
           </div>
         )}
       </div>
 
-      {/* ============================================================================== */}
-      {/* LISTADO DE PRODUCTOS EN CARTAS (CON FOTOS GARANTIZADAS Y CRUD ADMIN)           */}
-      {/* ============================================================================== */}
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {productosOrdenados.length === 0 ? (
-          <div className="col-span-full rounded-2xl border border-dashed border-slate-300 p-12 text-center text-slate-500">
-            No se encontraron medicamentos que coincidan con la búsqueda.
+      {/* 4 KPIs compactos (sello CESFAM) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+            <span>TOTAL EN ARSENAL</span>
+            <Boxes className="h-4 w-4 text-slate-400" />
           </div>
-        ) : (
-          productosOrdenados.map((m) => {
-            const totalDisp = calcularStockDisponibleTotal(m);
-            const stockBod = stockBodegaMed(m);
-            const stockVit = stockVitrinaMed(m);
-            const proximaCaducidad = obtenerProximaCaducidad(m);
-            const visualForma = obtenerVisualFormaFarmaceutica(m.forma_farmaceutica);
-            const nombreCompleto = formatearNombreProducto(m);
-            const semaforo = semaforoDeDias(
-              menorDiasMed(m),
-              stockTotalMed(m),
-              m.stock_critico_alerta
-            );
-            const tieneLotesPorVencer = m.lotes.some(
-              (l) => l.stock_total > 0 && l.dias_para_vencer <= 90
-            );
+          <div className="mt-1.5 text-2xl font-black text-slate-900">{kpis.total}</div>
+          <div className="text-[11px] text-slate-500">Medicamentos e insumos</div>
+        </div>
 
-            return (
-              <article
-                key={m.id}
-                className="group flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-sm transition hover:border-[#C4121A]/40 hover:shadow-md"
-              >
-                {/* 1. Encabezado Visual Limpio con Ícono Farmacéutico sobre Fondo Suave Institucional */}
-                <div className="border-b border-[#F5C2C6]/60 bg-gradient-to-br from-[#FDF2F2] via-[#FAF0F1]/70 to-white p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="max-w-[58%] truncate rounded-full border border-[#F5C2C6] bg-white px-3 py-1 text-xs font-extrabold text-[#9E0E15]">
-                      {m.categoria_nombre}
-                    </span>
-                    <Semaforo nivel={semaforo} />
-                  </div>
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-emerald-700">
+            <span>STOCK ÓPTIMO</span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-emerald-800">{kpis.optimos}</div>
+          <div className="text-[11px] text-emerald-700/80">Sobre umbral mínimo</div>
+        </div>
 
-                  <div className="mt-4 flex items-center gap-3.5">
-                    <div
-                      className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border ${visualForma.bordeIcono} ${visualForma.fondoIcono} shadow-xs transition-transform group-hover:scale-105`}
-                    >
-                      {visualForma.icono}
-                    </div>
-                    <div className="min-w-0">
-                      <span className="inline-block rounded-md bg-white/90 px-2 py-0.5 font-mono text-xs font-bold text-slate-600 border border-slate-200/80">
-                        {m.codigo_cenabast}
-                      </span>
-                      <p className="mt-1 text-xs font-extrabold uppercase tracking-wide text-slate-700">
-                        {visualForma.etiqueta}
-                      </p>
-                    </div>
-                  </div>
-                </div>
+        <div className="rounded-2xl border border-red-200 bg-red-50/40 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-[#B71C1C]">
+            <span>BAJO MÍNIMO / QUIEBRE</span>
+            <AlertTriangle className="h-4 w-4 text-[#B71C1C]" />
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-[#B71C1C]">
+            {kpis.bajoMinimoOQuiebre}
+          </div>
+          <div className="text-[11px] text-red-700/80">Requieren reposición</div>
+        </div>
 
-                {/* Contenido de la Carta */}
-                <div className="flex flex-1 flex-col justify-between p-5 space-y-4">
-                  {/* 2. Nombre del Producto */}
-                  <div>
-                    <h3
-                      className="text-lg font-black text-slate-900 leading-snug line-clamp-2"
-                      title={nombreCompleto}
-                    >
-                      {nombreCompleto}
-                    </h3>
-                  </div>
-
-                  <div className="space-y-2.5 border-t border-slate-100 pt-3">
-                    {/* 3. Cantidad Disponible Total + Desglose Bodega / Vitrina */}
-                    <div className="rounded-xl border border-red-100 bg-[#FCF0F1] px-4 py-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-black uppercase tracking-wider text-[#9E0E15]">
-                          Disponible total:
-                        </span>
-                        <span className="font-mono text-lg font-black text-[#9E0E15]">
-                          {totalDisp} u.
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center justify-between text-xs font-semibold text-slate-700">
-                        <span>Bodega: <strong>{stockBod} u.</strong></span>
-                        <span>Vitrina: <strong>{stockVit} u.</strong></span>
-                      </div>
-                    </div>
-
-                    {/* 4. Próxima Fecha de Caducidad */}
-                    <div className="flex items-center justify-between text-sm text-slate-700 px-1 pt-1">
-                      <span className="flex items-center gap-1.5 font-bold text-slate-600">
-                        <Calendar size={16} className="text-[#C4121A]" aria-hidden />
-                        Próxima caducidad:
-                      </span>
-                      <span
-                        className={`font-mono font-extrabold ${
-                          proximaCaducidad.dias <= 30
-                            ? "text-red-600"
-                            : proximaCaducidad.dias <= 90
-                            ? "text-amber-700"
-                            : "text-slate-800"
-                        }`}
-                      >
-                        {proximaCaducidad.fecha}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 5. Botón Ver Lotes (visible para Q.F., Técnico, Admin y Clínico) + CRUD Admin */}
-                  <div className="space-y-2 border-t border-slate-100 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMedicamentoLotesId(m.id);
-                        setLoteEnProcesoBaja(null);
-                        setMotivoBajaLote("");
-                      }}
-                      className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-extrabold transition ${
-                        tieneLotesPorVencer
-                          ? "border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100"
-                          : "border-[#C4121A]/40 bg-[#FDF2F2] text-[#C4121A] hover:bg-[#C4121A] hover:text-white"
-                      }`}
-                    >
-                      <Layers size={16} aria-hidden />
-                      <span>Ver Lotes ({m.lotes.length})</span>
-                      {tieneLotesPorVencer && (
-                        <span className="rounded-full bg-amber-200/80 px-2 py-0.5 text-[11px] font-black text-amber-950">
-                          Revisar vencimiento
-                        </span>
-                      )}
-                    </button>
-
-                    {esAdmin && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => abrirModalEditar(m)}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 py-2 text-xs font-black text-slate-700 hover:bg-slate-100 transition"
-                        >
-                          <Edit3 size={14} className="text-blue-600" />
-                          <span>Modificar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => abrirModalConfirmarEliminar(m)}
-                          className="flex items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-black text-red-700 hover:bg-red-100 transition"
-                          title="Eliminar producto del inventario"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </article>
-            );
-          })
-        )}
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-bold text-amber-800">
+            <span>LOTES POR VENCER (≤90d)</span>
+            <ShieldAlert className="h-4 w-4 text-amber-600" />
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-amber-900">{kpis.lotesPorVencer90}</div>
+          <div className="text-[11px] text-amber-800/80">Prioridad de salida FEFO</div>
+        </div>
       </div>
 
-      {/* ============================================================================== */}
-      {/* MODAL: CREAR / MODIFICAR MEDICAMENTO (CRUD ADMIN)                              */}
-      {/* ============================================================================== */}
-      {modalAbierto && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-        >
-          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-red-100 text-[#C4121A]">
-                  <PackagePlus size={22} />
-                </span>
-                <div>
-                  <h3 className="text-lg font-black text-slate-900">
-                    {medicamentoEditando ? "Modificar Producto del Arsenal" : "Agregar Nuevo Medicamento"}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Gestión directa de inventario de farmacia asistencial CESFAM
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalAbierto(false)}
-                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {formError && (
-              <div className="mt-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-800">
-                <AlertCircle size={16} className="text-red-600 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={guardarProductoFormulario} className="mt-4 space-y-4 text-xs">
-              {/* Vista Previa del Ícono Farmacéutico según Forma */}
-              <div className="flex items-center gap-4 rounded-2xl border border-[#F5C2C6] bg-[#FDF2F2]/70 p-3.5">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-[#F5C2C6] bg-white shadow-xs">
-                  {obtenerVisualFormaFarmaceutica(fForma).icono}
-                </div>
-                <div>
-                  <p className="text-xs font-extrabold text-[#1C0D0F]">
-                    Ícono asignado automáticamente: {obtenerVisualFormaFarmaceutica(fForma).etiqueta}
-                  </p>
-                  <p className="text-[11px] text-slate-600">
-                    Se adapta de forma automática al elegir la forma farmacéutica del medicamento.
-                  </p>
-                </div>
-              </div>
-
-              {/* Nombre y Concentración */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block font-bold text-slate-700">Nombre Genérico *</label>
-                  <input
-                    type="text"
-                    required
-                    value={fNombre}
-                    onChange={(e) => setFNombre(e.target.value)}
-                    placeholder="ej: Metformina Clorhidrato"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700">Concentración *</label>
-                  <input
-                    type="text"
-                    required
-                    value={fConcentracion}
-                    onChange={(e) => setFConcentracion(e.target.value)}
-                    placeholder="ej: 850 mg o 1 mg/mL"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Forma Farmacéutica y Categoría */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block font-bold text-slate-700">Forma Farmacéutica</label>
-                  <select
-                    value={fForma}
-                    onChange={(e) => setFForma(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  >
-                    <option value="Comprimido">Comprimido</option>
-                    <option value="Cápsula">Cápsula</option>
-                    <option value="Ampolla">Ampolla (Solución Inyectable)</option>
-                    <option value="Frasco Ampolla">Frasco Ampolla (Liofilizado / Insulina)</option>
-                    <option value="Inhalador">Inhalador / Aerosol (MDI)</option>
-                    <option value="Matraz Solución">Matraz Solución Parenteral (500 mL)</option>
-                    <option value="Jarabe">Jarabe / Suspensión Oral</option>
-                    <option value="Crema">Crema / Ungüento Dérmico</option>
-                    <option value="Gotas">Gotas Oftálmicas / Óticas</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700">Categoría Farmacéutica</label>
-                  <input
-                    type="text"
-                    value={fCategoria}
-                    onChange={(e) => setFCategoria(e.target.value)}
-                    placeholder="ej: Diabetes GES #07 o Urgencia Vital"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Código CENABAST y Umbral Crítico */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block font-bold text-slate-700">Código CENABAST</label>
-                  <input
-                    type="text"
-                    value={fCodigoCenabast}
-                    onChange={(e) => setFCodigoCenabast(e.target.value)}
-                    placeholder="CEN-10001"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700">Umbral Alerta Crítica (u.)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={fStockCritico}
-                    onChange={(e) => setFStockCritico(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Stock Inicial en Bodega y Vitrina */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="block font-bold text-slate-700">Stock Bodega Central</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={fStockBodega}
-                    onChange={(e) => setFStockBodega(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700">Stock Vitrina Dispensación</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={fStockVitrina}
-                    onChange={(e) => setFStockVitrina(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700">Días para Caducidad Lote</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={fDiasVencer}
-                    onChange={(e) => setFDiasVencer(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Flags Clínicos y Asistenciales */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                <span className="block font-black text-slate-800 uppercase text-[10px] tracking-wider">
-                  Condiciones Especiales de Almacenamiento y Control
-                </span>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={fEsencialParo}
-                      onChange={(e) => setFEsencialParo(e.target.checked)}
-                      className="rounded text-[#C4121A] focus:ring-[#C4121A]"
-                    />
-                    <span className="font-bold text-slate-800">Carro de Paro</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={fCadenaFrio}
-                      onChange={(e) => setFCadenaFrio(e.target.checked)}
-                      className="rounded text-[#C4121A] focus:ring-[#C4121A]"
-                    />
-                    <span className="font-bold text-slate-800">Cadena de Frío (2-8°C)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={fEsControlado}
-                      onChange={(e) => {
-                        setFEsControlado(e.target.checked);
-                        if (e.target.checked && fTipoControlado === "NO_CONTROLADO") {
-                          setFTipoControlado("PSICOTROPICO");
-                        }
-                      }}
-                      className="rounded text-[#C4121A] focus:ring-[#C4121A]"
-                    />
-                    <span className="font-bold text-slate-800">Controlado ISP</span>
-                  </label>
-                </div>
-
-                {fEsControlado && (
-                  <div className="pt-2 border-t border-slate-200">
-                    <label className="block font-bold text-purple-900 mb-1">
-                      Tipo de Controlado (Receta Retenida / Libro ISP)
-                    </label>
-                    <select
-                      value={fTipoControlado}
-                      onChange={(e) => setFTipoControlado(e.target.value as TipoControlISP)}
-                      className="w-full rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-purple-900 focus:outline-none"
-                    >
-                      <option value="PSICOTROPICO">Psicotrópico (D.S. 405 ISP - Receta Retenida)</option>
-                      <option value="ESTUPEFACIENTE">Estupefaciente (D.S. 404 ISP - Vale Oficial)</option>
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              {/* Botones de Acción */}
-              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setModalAbierto(false)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="flex items-center gap-1.5 rounded-xl bg-[#C4121A] px-5 py-2 font-black text-white shadow-md hover:bg-[#9E0E15]"
-                >
-                  <Save size={15} />
-                  <span>{medicamentoEditando ? "Guardar Cambios" : "Crear Medicamento"}</span>
-                </button>
-              </div>
-            </form>
+      {/* Barra de filtros */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[240px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar por código, nombre genérico (DCI), concentración o lote..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2.5 pl-9 pr-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#B71C1C] focus:bg-white focus:outline-none"
+            />
           </div>
+
+          <select
+            value={filtroCategoria}
+            onChange={(e) => setFiltroCategoria(e.target.value)}
+            aria-label="Filtrar por categoría"
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 focus:border-[#B71C1C] focus:outline-none"
+          >
+            {categoriasUnicas.map((c) => (
+              <option key={c} value={c}>
+                {c === "TODAS" ? "Todas las categorías" : c}
+              </option>
+            ))}
+          </select>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100">
+            <input
+              type="checkbox"
+              checked={soloQuiebre}
+              onChange={(e) => setSoloQuiebre(e.target.checked)}
+              className="rounded border-slate-300 text-[#B71C1C]"
+            />
+            Solo quiebre
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100">
+            <input
+              type="checkbox"
+              checked={soloControlados}
+              onChange={(e) => setSoloControlados(e.target.checked)}
+              className="rounded border-slate-300 text-[#B71C1C]"
+            />
+            Controlados ISP
+          </label>
+
+          {(busqueda || filtroCategoria !== "TODAS" || soloQuiebre || soloControlados) && (
+            <button
+              type="button"
+              onClick={() => {
+                setBusqueda("");
+                setFiltroCategoria("TODAS");
+                setSoloQuiebre(false);
+                setSoloControlados(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Limpiar
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
-      {/* ============================================================================== */}
-      {/* MODAL: CONFIRMAR ELIMINACIÓN DE MEDICAMENTO                                    */}
-      {/* ============================================================================== */}
-      {modalEliminarAbierto && medicamentoEliminar && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-100 text-[#C4121A]">
-                <AlertTriangle size={24} />
-              </span>
-              <div>
-                <h4 className="text-base font-black text-slate-900">
-                  ¿Eliminar Producto del Catálogo?
-                </h4>
-                <p className="text-xs text-slate-500">
-                  Esta acción dará de baja el producto y sus lotes
-                </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-700 mb-4">
-              Está a punto de eliminar definitivamente el medicamento{" "}
-              <strong>"{medicamentoEliminar.nombre_generico} {medicamentoEliminar.concentracion}"</strong> ({medicamentoEliminar.codigo_cenabast}) del arsenal activo del CESFAM.
-            </p>
-
-            <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4 text-xs">
-              <button
-                type="button"
-                onClick={() => setModalEliminarAbierto(false)}
-                className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={ejecutarEliminar}
-                className="flex items-center gap-1.5 rounded-xl bg-red-600 px-5 py-2 font-black text-white shadow hover:bg-red-700"
-              >
-                <Trash2 size={15} />
-                <span>Confirmar y Eliminar</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ============================================================================== */}
-      {/* MODAL: VISTA RÁPIDA DE LOTES Y BAJA / DEVOLUCIÓN FEFO (RF-05 / RF-07)          */}
-      {/* ============================================================================== */}
-      {medicamentoLotesActivo && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-modal-lotes"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-        >
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#F5C2C6] bg-[#FDF2F2]">
-                  {obtenerVisualFormaFarmaceutica(medicamentoLotesActivo.forma_farmaceutica).icono}
-                </div>
-                <div>
-                  <h3 id="titulo-modal-lotes" className="text-lg font-black text-[#1C0D0F]">
-                    Lotes y Vencimientos · {medicamentoLotesActivo.nombre_generico}{" "}
-                    {medicamentoLotesActivo.concentracion}
-                  </h3>
-                  <p className="text-xs text-slate-600">
-                    {medicamentoLotesActivo.forma_farmaceutica} · {medicamentoLotesActivo.codigo_cenabast} · Ordenados por fecha de vencimiento (FEFO)
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMedicamentoLotesId(null);
-                  setLoteEnProcesoBaja(null);
-                }}
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                aria-label="Cerrar detalle de lotes"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200">
-              <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-[#FAF1F2] text-xs font-extrabold uppercase text-[#1C0D0F]">
-                    <th className="px-4 py-3">Código Lote</th>
-                    <th className="px-3.5 py-3">Ubicación</th>
-                    <th className="px-3.5 py-3 text-center">Cantidad</th>
-                    <th className="px-3.5 py-3">Vencimiento y Estado</th>
-                    <th className="px-4 py-3 text-right">Acción</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {[...medicamentoLotesActivo.lotes]
-                    .sort((a, b) => a.dias_para_vencer - b.dias_para_vencer)
-                    .map((lote) => {
-                      const vencido = lote.dias_para_vencer <= 0;
-                      const proximoAVencer = !vencido && lote.dias_para_vencer <= 90;
-                      const dadoDeBaja =
-                        lote.stock_total === 0 &&
-                        (lote.estado_lote === "CUARENTENA" || lote.estado_lote === "EN_DEVOLUCION");
-                      const requiereAccion = (vencido || proximoAVencer) && lote.stock_total > 0;
-
-                      return (
-                        <tr key={lote.id} className="hover:bg-slate-50/80">
-                          <td className="px-4 py-3.5 font-mono font-bold text-slate-900">
-                            {lote.numero_lote}
-                          </td>
-                          <td className="px-3.5 py-3.5 text-xs text-slate-700">
-                            <span>Bodega: <strong>{lote.stock_bodega} u.</strong></span>
-                            <span className="mx-1.5 text-slate-300">|</span>
-                            <span>Vitrina: <strong>{lote.stock_vitrina} u.</strong></span>
-                          </td>
-                          <td className="px-3.5 py-3.5 text-center font-mono font-black text-slate-900">
-                            {lote.stock_total} u.
-                          </td>
-                          <td className="px-3.5 py-3.5">
-                            <p className="font-mono text-xs font-bold text-slate-800">
-                              {formatearFecha(lote.fecha_vencimiento)}
-                            </p>
-                            <div className="mt-1">
-                              {dadoDeBaja ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
-                                  {lote.estado_lote === "EN_DEVOLUCION"
-                                    ? "En devolución CENABAST"
-                                    : "Retirado / Baja"}
-                                </span>
-                              ) : vencido ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-100 px-2.5 py-0.5 text-[11px] font-extrabold text-red-900">
-                                  <AlertTriangle size={12} aria-hidden />
-                                  Lote Vencido
-                                </span>
-                              ) : proximoAVencer ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-950">
-                                  <AlertTriangle size={12} aria-hidden />
-                                  Próximo a Vencer ({lote.dias_para_vencer} días)
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                                  <CheckCircle2 size={12} aria-hidden />
-                                  Stock Seguro
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                            {requiereAccion ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setLoteEnProcesoBaja(lote);
-                                  setTipoAccionBaja(
-                                    vencido ? "BAJA_VENCIMIENTO" : "DEVOLUCION_PROVEEDOR"
-                                  );
-                                  setMotivoBajaLote(
-                                    vencido
-                                      ? "Retiro sanitario a cuarentena por fecha de vencimiento cumplida"
-                                      : "Devolución preventiva / canje por vencimiento menor a 90 días"
-                                  );
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#C4121A] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#9E0E15]"
-                              >
-                                <RotateCcw size={13} aria-hidden />
-                                <span>Baja / Devolución</span>
-                              </button>
-                            ) : dadoDeBaja ? (
-                              <span className="text-xs font-semibold text-slate-400">Procesado</span>
-                            ) : (
-                              <span className="text-xs font-semibold text-emerald-700">Habilitado FEFO</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Formulario rápido en un paso para confirmar Baja o Devolución */}
-            {loteEnProcesoBaja && (
-              <form
-                onSubmit={confirmarBajaODevolucionLote}
-                className="mt-4 space-y-3 rounded-2xl border-2 border-[#C4121A]/40 bg-[#FDF2F2] p-4 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-black text-[#1C0D0F]">
-                    Registrar Baja o Devolución · Lote{" "}
-                    <span className="font-mono text-[#C4121A]">{loteEnProcesoBaja.numero_lote}</span> (
-                    {loteEnProcesoBaja.stock_total} u.)
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setLoteEnProcesoBaja(null)}
-                    className="font-bold text-slate-500 hover:text-slate-800"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block font-bold text-slate-800">Tipo de gestión</label>
-                    <select
-                      value={tipoAccionBaja}
-                      onChange={(e) =>
-                        setTipoAccionBaja(
-                          e.target.value as "BAJA_VENCIMIENTO" | "DEVOLUCION_PROVEEDOR"
-                        )
-                      }
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                    >
-                      <option value="BAJA_VENCIMIENTO">Baja sanitaria / Envío a cuarentena</option>
-                      <option value="DEVOLUCION_PROVEEDOR">Devolución o canje a CENABAST</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block font-bold text-slate-800">Observación breve</label>
-                    <input
-                      type="text"
-                      required
-                      value={motivoBajaLote}
-                      onChange={(e) => setMotivoBajaLote(e.target.value)}
-                      placeholder="Indique motivo de retiro del lote..."
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-medium text-slate-900 focus:border-[#C4121A] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#C4121A] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#9E0E15]"
-                  >
-                    <CheckCircle2 size={15} aria-hidden />
-                    <span>Confirmar Retiro de {loteEnProcesoBaja.stock_total} u.</span>
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-              {esPersonalFarmacia ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMostrarFormNuevoLote((prev) => !prev);
-                    setNlNumero(
-                      `LOT-${medicamentoLotesActivo.codigo_cenabast.slice(-4)}-${Math.floor(
-                        100 + Math.random() * 900
-                      )}`
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-black text-white shadow-xs hover:bg-emerald-800"
-                >
-                  <PackagePlus size={15} />
-                  <span>
-                    {mostrarFormNuevoLote
-                      ? "Ocultar Recepción de Lote"
-                      : "+ Recepcionar Nuevo Lote CENABAST (RF-05)"}
-                  </span>
-                </button>
+      {/* Tabla principal del Arsenal */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="px-5 py-3.5">Medicamento (DCI) / Código</th>
+                <th className="px-4 py-3.5">Categoría</th>
+                <th className="px-4 py-3.5">Stock (Vitrina / Bodega)</th>
+                <th className="px-4 py-3.5">Mín.</th>
+                <th className="px-4 py-3.5">Estado</th>
+                <th className="px-5 py-3.5 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {medsFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                    No se encontraron medicamentos con los filtros seleccionados.
+                  </td>
+                </tr>
               ) : (
-                <span />
+                medsFiltrados.map((m) => {
+                  const vit = stockVitrinaMed(m);
+                  const bod = stockBodegaMed(m);
+                  const tot = vit + bod;
+                  const est = estadoStockMed(m);
+                  const ctrlLabel = etiquetaControlISP(m.tipo_controlado, m.es_controlado);
+                  const pct = Math.min(100, Math.round((tot / Math.max(1, m.stock_critico_alerta * 3)) * 100));
+
+                  return (
+                    <tr key={m.id} className="transition-colors hover:bg-slate-50/80">
+                      <td className="px-5 py-3.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">{m.nombre_generico}</span>
+                          <span className="text-xs font-medium text-slate-500">
+                            {m.concentracion}
+                          </span>
+                          {ctrlLabel && (
+                            <span className="rounded bg-[#B71C1C] px-1.5 py-0.5 text-[10px] font-black text-white">
+                              {ctrlLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                          <span className="font-mono font-semibold text-[#B71C1C]">
+                            {m.codigo_cenabast}
+                          </span>
+                          <span>·</span>
+                          <span>{m.forma_farmaceutica}</span>
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <span className="inline-block rounded-md bg-slate-700 px-2.5 py-1 text-[11px] font-bold text-white">
+                          {m.categoria_nombre}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <div className="font-black text-slate-900">{tot}</div>
+                        <div className="text-[11px] text-slate-500">
+                          Vit: <strong className="text-slate-700">{vit}</strong> · Bod:{" "}
+                          <strong className="text-slate-700">{bod}</strong>
+                        </div>
+                        <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full ${
+                              tot <= 0
+                                ? "bg-red-500"
+                                : tot <= m.stock_critico_alerta
+                                ? "bg-amber-500"
+                                : "bg-emerald-500"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5 font-semibold text-slate-600">
+                        {m.stock_critico_alerta}
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-black uppercase ${est.clase}`}
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          {est.etiqueta}
+                        </span>
+                      </td>
+
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {puedeEditar && (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalEditarMed(m)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              Editar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setMedDetalleId(m.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Lotes
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMedicamentoLotesId(null);
-                  setLoteEnProcesoBaja(null);
-                  setMostrarFormNuevoLote(false);
-                }}
-                className="rounded-xl border border-slate-300 bg-white px-5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Cerrar
-              </button>
-            </div>
-
-            {mostrarFormNuevoLote && esPersonalFarmacia && (
-              <form
-                onSubmit={confirmarRecepcionNuevoLote}
-                className="mt-4 grid gap-3 rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 p-4 text-xs sm:grid-cols-3"
-              >
-                <div className="sm:col-span-3 font-black text-emerald-950">
-                  Recepción de Abastecimiento CENABAST · Ingreso directo a Bodega / Vitrina
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">N° de Lote *</label>
-                  <input
-                    required
-                    value={nlNumero}
-                    onChange={(e) => setNlNumero(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2 font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Fecha Elaboración</label>
-                  <input
-                    type="date"
-                    required
-                    value={nlFechaFab}
-                    onChange={(e) => setNlFechaFab(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Fecha Vencimiento *</label>
-                  <input
-                    type="date"
-                    required
-                    value={nlFechaVenc}
-                    onChange={(e) => setNlFechaVenc(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Unidades Bodega</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={nlStockBod}
-                    onChange={(e) => setNlStockBod(Number(e.target.value) || 0)}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2 text-center font-black"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Unidades Vitrina</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={nlStockVit}
-                    onChange={(e) => setNlStockVit(Number(e.target.value) || 0)}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2 text-center font-black"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Guía CENABAST</label>
-                  <input
-                    value={nlGuia}
-                    onChange={(e) => setNlGuia(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2 font-mono font-bold"
-                  />
-                </div>
-                <div className="sm:col-span-3 flex justify-end">
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-emerald-700 px-5 py-2 font-black text-white hover:bg-emerald-800"
-                  >
-                    Guardar Lote en Inventario y Kardex
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
 
-      {modalCategoriaAbierto && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-black text-slate-900">
-                Nueva Categoría Farmacológica (RF-03)
-              </h3>
-              <button type="button" onClick={() => setModalCategoriaAbierto(false)}>
-                <X size={20} />
-              </button>
-            </div>
-            <form onSubmit={guardarNuevaCategoria} className="mt-4 space-y-3 text-xs">
-              <div>
-                <label className="block font-bold mb-1">Código Categoría</label>
-                <input
-                  placeholder="Ej: CAT-ENDOCRINO"
-                  value={catCodigo}
-                  onChange={(e) => setCatCodigo(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2 font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Nombre de la Categoría *</label>
-                <input
-                  required
-                  placeholder="Ej: Endocrinología y Metabolismo APS"
-                  value={catNombre}
-                  onChange={(e) => setCatNombre(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2 font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Descripción</label>
-                <textarea
-                  rows={2}
-                  value={catDesc}
-                  onChange={(e) => setCatDesc(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalCategoriaAbierto(false)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 font-bold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#C4121A] px-4 py-2 font-black text-white"
-                >
-                  Crear Categoría
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-    </>
+      {renderModales()}
+    </div>
   );
 };

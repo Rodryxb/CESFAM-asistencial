@@ -109,8 +109,8 @@ class JWTService:
     - Refresh Token: Expiración de turno asistencial (8 horas = 28.800 segundos) con rotación de un solo uso.
     """
 
-    ACCESS_TOKEN_LIFETIME_SECONDS = 900       # 15 minutos (Expiración corta según RNF-01)
-    REFRESH_TOKEN_LIFETIME_SECONDS = 28800    # 8 horas (Turno clínico asistencial)
+    ACCESS_TOKEN_LIFETIME_SECONDS = 86400     # 24 horas (sesión continua de jornada asistencial)
+    REFRESH_TOKEN_LIFETIME_SECONDS = 604800   # 7 días (renovación automática)
 
     @classmethod
     def _firmar_hs256(cls, signing_input: bytes) -> str:
@@ -262,6 +262,9 @@ class CESFAMJWTAuthentication(BaseAuthentication):
     """
 
     keyword = "Bearer"
+
+    def authenticate_header(self, request) -> str:
+        return self.keyword
 
     def authenticate(self, request) -> Optional[Tuple[Usuario, Dict[str, Any]]]:
         auth_header = get_authorization_header(request).split()

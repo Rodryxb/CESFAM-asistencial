@@ -55,25 +55,25 @@ const MENU_ITEMS: ItemMenu[] = [
   },
   {
     vista: "dispensacion",
-    label: "Entrega de Medicamentos",
+    label: "Simulador de Entrega",
     icon: <Pill size={20} aria-hidden />,
     grupo: "farmacia",
   },
   {
     vista: "programas",
-    label: "Programas GES y Crónicos",
+    label: "Casos GES y Crónicos",
     icon: <HeartPulse size={20} aria-hidden />,
     grupo: "farmacia",
   },
   {
     vista: "inventario",
-    label: "Consulta de Stock",
+    label: "Inventario del Salón",
     icon: <Boxes size={20} aria-hidden />,
     grupo: "farmacia",
   },
   {
     vista: "carros",
-    label: "Solicitud de stock",
+    label: "Carros Clínicos (Práctica)",
     icon: <Truck size={20} aria-hidden />,
     grupo: "farmacia",
   },
@@ -96,24 +96,30 @@ const MENU_ITEMS: ItemMenu[] = [
     grupo: "farmacia",
   },
   {
+    vista: "auditoria",
+    label: "Auditoría",
+    icon: <ShieldCheck size={20} aria-hidden />,
+    grupo: "farmacia",
+  },
+  {
     vista: "qf",
-    label: "Panel Químico Farmacéutico",
+    label: "Panel Docente Q.F.",
     icon: <FlaskConical size={20} aria-hidden />,
     grupo: "general",
   },
   {
     vista: "admin",
-    label: "Configuración y Admin",
+    label: "Coordinación y Salón",
     icon: <Settings size={20} aria-hidden />,
     grupo: "general",
   },
 ];
 
 const PROFESIONAL_POR_ROL: Record<CodigoRolRBAC, { nombre: string; cargo: string }> = {
-  QF: { nombre: "María González", cargo: "Químico Farmacéutico" },
-  TECNICO: { nombre: "Camila Torres", cargo: "Técnico en Farmacia" },
-  CLINICO: { nombre: "Alejandra Rojas", cargo: "Personal Clínico" },
-  ADMIN: { nombre: "Rodrigo Admin", cargo: "Administrador Sistema" },
+  QF: { nombre: "María González", cargo: "Docente Químico Farmacéutico" },
+  TECNICO: { nombre: "Camila Torres", cargo: "Estudiante / Practicante" },
+  CLINICO: { nombre: "Alejandra Rojas", cargo: "Docente / Alumno Prescriptor" },
+  ADMIN: { nombre: "Rodrigo Admin", cargo: "Coordinador de Laboratorio" },
 };
 
 const FARMACIA_EXPANDIDO_KEY = "cesfam_sidebar_farmacia_expandido";
@@ -287,17 +293,50 @@ export const Layout: React.FC<Props> = ({
     );
   }, [meds]);
 
-  // 3. Brechas en Carros Clínicos
+  // 3. Brechas en Carros Clínicos (faltantes + lotes vencidos o próximos a vencer <= 60 días)
   const brechasCarros = useMemo(() => {
-    return carros.flatMap((c) =>
+    const faltantes = carros.flatMap((c) =>
       c.items
         .filter((it) => it.actual < it.requerido)
         .map((it) => ({
           carro: c.tipo,
           nombre: it.nombre,
-          faltante: it.requerido - it.actual,
+          etiqueta: `Faltan ${it.requerido - it.actual} u.`,
+          esVencimiento: false,
         }))
     );
+
+    const vencimientosCarro: {
+      carro: string;
+      nombre: string;
+      etiqueta: string;
+      esVencimiento: boolean;
+    }[] = [];
+    try {
+      const raw = localStorage.getItem("cesfam_carros_clinicos_v2");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Array<{
+          nombre?: string;
+          dotacion?: Array<{ nombre: string; numero_lote?: string; dias_para_vencer: number }>;
+        }>;
+        parsed.forEach((c) => {
+          (c.dotacion || []).forEach((it) => {
+            if (typeof it.dias_para_vencer === "number" && it.dias_para_vencer <= 60) {
+              vencimientosCarro.push({
+                carro: c.nombre || "Carro Clínico",
+                nombre: `${it.nombre}${it.numero_lote ? ` (${it.numero_lote})` : ""}`,
+                etiqueta: it.dias_para_vencer <= 0 ? "Vencido" : `Vence ${it.dias_para_vencer}d`,
+                esVencimiento: true,
+              });
+            }
+          });
+        });
+      }
+    } catch {
+      // ignore
+    }
+
+    return [...vencimientosCarro, ...faltantes];
   }, [carros]);
 
   // 4. Alertas Sanitarias QF (Excursión Cadena de Frío + Mermas en Cuarentena)
@@ -545,7 +584,7 @@ export const Layout: React.FC<Props> = ({
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#2B0E12]/80 px-3 py-2.5 text-center text-xs font-bold text-slate-200 transition hover:border-emerald-400/50 hover:bg-[#381218] hover:text-white cursor-pointer"
           >
             <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
-            <span>Versión {APP_VERSION_CESFAM} · CESFAM Salud Pública</span>
+            <span>Versión {APP_VERSION_CESFAM} · Farmacia Universitaria</span>
           </button>
         </div>
       </aside>
@@ -840,9 +879,9 @@ export const Layout: React.FC<Props> = ({
                               brechasCarros.length > 0 && (
                                 <div className="space-y-1.5">
                                   <p className="px-0.5 text-[11px] font-black uppercase tracking-wider text-slate-500">
-                                    Carros por Reponer ({brechasCarros.length})
+                                    Alertas en Carros Clínicos ({brechasCarros.length})
                                   </p>
-                                  {brechasCarros.slice(0, 5).map((b, i) => (
+                                  {brechasCarros.slice(0, 6).map((b, i) => (
                                     <button
                                       key={i}
                                       type="button"
@@ -853,7 +892,13 @@ export const Layout: React.FC<Props> = ({
                                       className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition hover:border-amber-300 hover:bg-amber-50/40 cursor-pointer"
                                     >
                                       <div className="flex min-w-0 items-center gap-2.5">
-                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
+                                        <span
+                                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                            b.esVencimiento
+                                              ? "bg-red-100 text-red-700"
+                                              : "bg-amber-100 text-amber-800"
+                                          }`}
+                                        >
                                           <Truck size={15} aria-hidden />
                                         </span>
                                         <div className="min-w-0">
@@ -865,8 +910,14 @@ export const Layout: React.FC<Props> = ({
                                           </p>
                                         </div>
                                       </div>
-                                      <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-black text-amber-800">
-                                        Faltan {b.faltante} u.
+                                      <span
+                                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-black ${
+                                          b.esVencimiento
+                                            ? "border-red-200 bg-red-50 text-[#C4121A]"
+                                            : "border-amber-200 bg-amber-50 text-amber-800"
+                                        }`}
+                                      >
+                                        {b.etiqueta}
                                       </span>
                                     </button>
                                   ))}

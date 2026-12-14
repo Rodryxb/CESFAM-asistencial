@@ -1,17 +1,16 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  AlertCircle,
   CalendarClock,
   CheckCircle2,
-  Code2,
   FileSpreadsheet,
   FileText,
   HeartPulse,
+  PauseCircle,
+  PlayCircle,
   Plus,
-  RefreshCw,
+  RotateCcw,
   Search,
-  ShieldCheck,
   UserPlus,
   X,
 } from "lucide-react";
@@ -24,20 +23,17 @@ import {
   crearProgramaSaludAPI,
   descargarReporteOficialBackend,
   obtenerInscripcionesProgramasAPI,
-  obtenerLogsHL7FHIR,
   obtenerPacientesAPI,
   obtenerProgramasSaludAPI,
-  validarCoberturaFHIRAPI,
 } from "../services/cesfamApi";
 import {
   CodigoRolRBAC,
-  HL7FHIRValidationLogRecord,
   InscripcionProgramaSaludDTO,
   PacienteBeneficiario,
   ProgramaSaludDTO,
-  TramoFonasa,
 } from "../types/cesfam";
 import { formatearRut, validarRutChilenoModulo11 } from "../utils/rutModulo11";
+import { registrarEventoAuditoriaLocal } from "../utils/auditoriaLocal";
 
 const PROGRAMAS_FALLBACK: ProgramaSaludDTO[] = [
   {
@@ -47,7 +43,7 @@ const PROGRAMAS_FALLBACK: ProgramaSaludDTO[] = [
     tipo_programa: "GES_AUGE",
     numero_garantia_ges: 7,
     periodicidad_retiro_dias: 30,
-    descripcion: "Garantía Explícita en Salud Ley 19.966 con cobertura farmacológica 100% gratuita.",
+    descripcion: "Cobertura farmacológica gratuita con control mensual de cuotas.",
     activo: true,
   },
   {
@@ -57,75 +53,27 @@ const PROGRAMAS_FALLBACK: ProgramaSaludDTO[] = [
     tipo_programa: "GES_AUGE",
     numero_garantia_ges: 21,
     periodicidad_retiro_dias: 30,
-    descripcion: "Control cardiovascular mensual con dispensación gratuita en red APS.",
+    descripcion: "Control cardiovascular mensual con dispensación gratuita.",
     activo: true,
   },
   {
     id: 3,
-    codigo_minsal: "FOFAR-PSCV-CRON",
-    nombre: "Fondo de Farmacia (FOFAR) · Pacientes Crónicos",
+    codigo_minsal: "CRON-PSCV",
+    nombre: "Programa Pacientes Crónicos (PSCV)",
     tipo_programa: "CRONICO",
     numero_garantia_ges: null,
     periodicidad_retiro_dias: 30,
-    descripcion: "Aseguramiento continuo de medicamentos para dislipidemia, HTA y diabetes en APS.",
+    descripcion: "Aseguramiento continuo de medicamentos para tratamientos crónicos.",
     activo: true,
   },
   {
     id: 4,
     codigo_minsal: "GES-70-HIPOTIR",
-    nombre: "GES #70 · Hipotiroidismo en personas de 15 años y más",
+    nombre: "GES #70 · Hipotiroidismo",
     tipo_programa: "GES_AUGE",
     numero_garantia_ges: 70,
     periodicidad_retiro_dias: 30,
-    descripcion: "Terapia de reemplazo hormonal tiroideo con cuotas programadas a 30 días.",
-    activo: true,
-  },
-];
-
-const PACIENTES_FALLBACK: PacienteBeneficiario[] = [
-  {
-    id: 1,
-    rut: "12345678-5",
-    nombres: "María",
-    apellidos: "González Pérez",
-    nombre_completo: "María González Pérez",
-    fecha_nacimiento: "1959-04-14",
-    sexo: "F",
-    telefono: "+56 9 8452 1983",
-    direccion: "Pasaje Los Álamos #124, Población Bellavista",
-    sector_cesfam: "SECTOR_AZUL",
-    tramo_fonasa: "A",
-    patologias_declaradas: "Diabetes Mellitus Tipo 2 + Hipertensión Arterial",
-    activo: true,
-  },
-  {
-    id: 2,
-    rut: "15678942-9",
-    nombres: "Juan Carlos",
-    apellidos: "Tapia Morales",
-    nombre_completo: "Juan Carlos Tapia Morales",
-    fecha_nacimiento: "1974-08-22",
-    sexo: "M",
-    telefono: "+56 9 7321 4455",
-    direccion: "Av. Las Torres #850, Sector 2",
-    sector_cesfam: "SECTOR_VERDE",
-    tramo_fonasa: "B",
-    patologias_declaradas: "Hipertensión Arterial + Dislipidemia FOFAR",
-    activo: true,
-  },
-  {
-    id: 3,
-    rut: "9876543-3",
-    nombres: "Rosa Elena",
-    apellidos: "Soto Valenzuela",
-    nombre_completo: "Rosa Elena Soto Valenzuela",
-    fecha_nacimiento: "1952-01-19",
-    sexo: "F",
-    telefono: "+56 9 6123 9988",
-    direccion: "Calle Balmaceda #430",
-    sector_cesfam: "SECTOR_AMARILLO",
-    tramo_fonasa: "A",
-    patologias_declaradas: "Hipotiroidismo GES #70",
+    descripcion: "Terapia hormonal tiroidea con cuotas programadas cada 30 días.",
     activo: true,
   },
 ];
@@ -135,7 +83,7 @@ const INSCRIPCIONES_FALLBACK: InscripcionProgramaSaludDTO[] = [
     id: 1,
     paciente: 1,
     paciente_nombre: "María González Pérez",
-    paciente_rut: "12345678-5",
+    paciente_rut: "12.345.678-5",
     programa: 1,
     programa_nombre: "GES #07 · Diabetes Mellitus Tipo 2",
     medicamento: 1,
@@ -155,9 +103,9 @@ const INSCRIPCIONES_FALLBACK: InscripcionProgramaSaludDTO[] = [
     id: 2,
     paciente: 2,
     paciente_nombre: "Juan Carlos Tapia Morales",
-    paciente_rut: "15678942-9",
+    paciente_rut: "15.678.942-9",
     programa: 3,
-    programa_nombre: "Fondo de Farmacia (FOFAR) · Pacientes Crónicos",
+    programa_nombre: "Programa Pacientes Crónicos (PSCV)",
     medicamento: 2,
     medicamento_nombre: "Losartán Potásico",
     dosis_mensual_unidades: 30,
@@ -175,9 +123,9 @@ const INSCRIPCIONES_FALLBACK: InscripcionProgramaSaludDTO[] = [
     id: 3,
     paciente: 3,
     paciente_nombre: "Rosa Elena Soto Valenzuela",
-    paciente_rut: "9876543-3",
+    paciente_rut: "9.876.543-3",
     programa: 4,
-    programa_nombre: "GES #70 · Hipotiroidismo en personas de 15 años y más",
+    programa_nombre: "GES #70 · Hipotiroidismo",
     medicamento: 13,
     medicamento_nombre: "Levotiroxina Sódica",
     dosis_mensual_unidades: 30,
@@ -193,92 +141,89 @@ const INSCRIPCIONES_FALLBACK: InscripcionProgramaSaludDTO[] = [
   },
 ];
 
+const sumarDiasIso = (fechaBaseIso: string, dias: number): string => {
+  const base = new Date(`${fechaBaseIso}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return enDias(dias);
+  base.setDate(base.getDate() + dias);
+  return base.toISOString().slice(0, 10);
+};
+
 export const ProgramasSalud: React.FC<{
   rol: CodigoRolRBAC;
   avisar: (m: string) => void;
 }> = ({ rol, avisar }) => {
   const { meds } = useMedicamentos();
 
-  const [tab, setTab] = useState<"inscripciones" | "programas" | "fhir">("inscripciones");
+  const [tab, setTab] = useState<"inscripciones" | "programas">("inscripciones");
   const [programas, setProgramas] = useState<ProgramaSaludDTO[]>(PROGRAMAS_FALLBACK);
-  const [pacientesApi, setPacientesApi] = useState<PacienteBeneficiario[]>(PACIENTES_FALLBACK);
+  const [pacientesApi, setPacientesApi] = useState<PacienteBeneficiario[]>([]);
   const [inscripciones, setInscripciones] =
     useState<InscripcionProgramaSaludDTO[]>(INSCRIPCIONES_FALLBACK);
-  const [logsFhir, setLogsFhir] = useState<HL7FHIRValidationLogRecord[]>([]);
-  const [cargando, setCargando] = useState(false);
 
   const [busqueda, setBusqueda] = useState("");
   const [filtroTipo, setFiltroTipo] = useState<"TODOS" | "GES" | "CRONICO" | "ACTIVA">("TODOS");
 
-  // Modal: Nueva Inscripción de Beneficiario en Programa de Salud
+  // Modal manual: + Inscribir Beneficiario en Programa
   const [modalInscripcion, setModalInscripcion] = useState(false);
-  const [modoNuevoPaciente, setModoNuevoPaciente] = useState(false);
-  const [selPacienteId, setSelPacienteId] = useState<number>(1);
   const [npRut, setNpRut] = useState("");
-  const [npNombres, setNpNombres] = useState("");
-  const [npApellidos, setNpApellidos] = useState("");
-  const [npTelefono, setNpTelefono] = useState("+56 9 ");
-  const [npDireccion, setNpDireccion] = useState("");
-  const [npTramo, setNpTramo] = useState<TramoFonasa>("B");
-  const [npFechaNac, setNpFechaNac] = useState("1968-05-15");
-  const [npPatologias, setNpPatologias] = useState("Hipertensión Arterial / Diabetes GES");
-
+  const [npNombreCompleto, setNpNombreCompleto] = useState("");
+  const [tipoProgramaSel, setTipoProgramaSel] = useState<"GES_AUGE" | "CRONICO">("GES_AUGE");
   const [selProgramaId, setSelProgramaId] = useState<number>(1);
-  const [selMedId, setSelMedId] = useState<number>(1);
+  const [selMedId, setSelMedId] = useState<number>(0);
   const [dosisMensual, setDosisMensual] = useState<number>(30);
   const [cuotasTotales, setCuotasTotales] = useState<number>(12);
-  const [fechaProximoRetiro, setFechaProximoRetiro] = useState<string>(enDias(0));
+  const [fechaInicio, setFechaInicio] = useState<string>(() => enDias(0));
   const [errorForm, setErrorForm] = useState<string | null>(null);
+  const [guardandoInscripcion, setGuardandoInscripcion] = useState(false);
 
-  // Modal: Nuevo Programa de Salud
+  // Modal manual: + Nuevo Programa (GES / Crónicos)
   const [modalPrograma, setModalPrograma] = useState(false);
   const [progCodigo, setProgCodigo] = useState("");
   const [progNombre, setProgNombre] = useState("");
-  const [progTipo, setProgTipo] = useState<"GES_AUGE" | "CRONICO" | "APS_MINISTERIAL">("GES_AUGE");
-  const [progGarantia, setProgGarantia] = useState<string>("39");
+  const [progTipo, setProgTipo] = useState<"GES_AUGE" | "CRONICO">("GES_AUGE");
+  const [progGarantia, setProgGarantia] = useState<string>("");
   const [progPeriodicidad, setProgPeriodicidad] = useState<number>(30);
   const [progDesc, setProgDesc] = useState("");
 
-  // Modal: Visor de Recursos JSONB HL7 FHIR R4
-  const [fhirSeleccionado, setFhirSeleccionado] = useState<HL7FHIRValidationLogRecord | null>(null);
-
   const puedeEditar = rol === "ADMIN" || rol === "QF" || rol === "TECNICO";
 
-  const cargarDesdeBackend = async () => {
-    setCargando(true);
-    try {
-      const [progs, pacs, inscs, fhirs] = await Promise.all([
-        obtenerProgramasSaludAPI().catch(() => []),
-        obtenerPacientesAPI().catch(() => []),
-        obtenerInscripcionesProgramasAPI().catch(() => []),
-        obtenerLogsHL7FHIR().catch(() => []),
-      ]);
+  useEffect(() => {
+    let mounted = true;
+    Promise.all([
+      obtenerProgramasSaludAPI().catch(() => []),
+      obtenerPacientesAPI().catch(() => []),
+      obtenerInscripcionesProgramasAPI().catch(() => []),
+    ]).then(([progs, pacs, inscs]) => {
+      if (!mounted) return;
       if (progs.length > 0) {
         setProgramas(progs);
         setSelProgramaId(progs[0].id);
       }
-      if (pacs.length > 0) {
-        setPacientesApi(pacs);
-        setSelPacienteId(pacs[0].id);
-      }
+      if (pacs.length > 0) setPacientesApi(pacs);
       if (inscs.length > 0) setInscripciones(inscs);
-      if (fhirs.length > 0) setLogsFhir(fhirs);
-    } finally {
-      setCargando(false);
-    }
-  };
-
-  useEffect(() => {
-    cargarDesdeBackend();
+    });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  useEffect(() => {
-    if (meds.length > 0 && !meds.some((m) => m.id === selMedId)) {
-      setSelMedId(meds[0].id);
-    }
-  }, [meds, selMedId]);
+  // Programas filtrados por el tipo elegido en el formulario manual (GES vs Crónicos)
+  const programasDelTipo = useMemo(() => {
+    const filtrados = programas.filter((p) =>
+      tipoProgramaSel === "GES_AUGE"
+        ? p.tipo_programa === "GES_AUGE"
+        : p.tipo_programa !== "GES_AUGE"
+    );
+    return filtrados.length > 0 ? filtrados : programas;
+  }, [programas, tipoProgramaSel]);
 
-  const validacionRutNuevo = npRut.length >= 8 ? validarRutChilenoModulo11(npRut) : null;
+  useEffect(() => {
+    if (programasDelTipo.length > 0 && !programasDelTipo.some((p) => p.id === selProgramaId)) {
+      setSelProgramaId(programasDelTipo[0].id);
+    }
+  }, [programasDelTipo, selProgramaId]);
+
+  const validacionRut = npRut.trim().length >= 8 ? validarRutChilenoModulo11(npRut) : null;
 
   const inscripcionesFiltradas = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
@@ -295,7 +240,8 @@ export const ProgramasSalud: React.FC<{
         return (
           i.programa_nombre.toUpperCase().includes("CRÓNICO") ||
           i.programa_nombre.toUpperCase().includes("CRONICO") ||
-          i.programa_nombre.toUpperCase().includes("FOFAR")
+          i.programa_nombre.toUpperCase().includes("FOFAR") ||
+          !i.programa_nombre.toUpperCase().includes("GES")
         );
       if (filtroTipo === "ACTIVA") return i.estado === "ACTIVA";
       return true;
@@ -303,85 +249,88 @@ export const ProgramasSalud: React.FC<{
   }, [inscripciones, busqueda, filtroTipo]);
 
   const kpis = useMemo(() => {
+    const rutsUnicos = new Set(inscripciones.map((i) => i.paciente_rut));
     const activas = inscripciones.filter((i) => i.estado === "ACTIVA");
     const gesCount = activas.filter((i) => i.programa_nombre.toUpperCase().includes("GES")).length;
     const cronicosCount = activas.length - gesCount;
     const cuotasPendientesTotales = activas.reduce((s, i) => s + i.cuotas_pendientes, 0);
     return {
-      totalPacientes: pacientesApi.length,
+      totalPacientes: rutsUnicos.size,
       activasCount: activas.length,
       gesCount,
       cronicosCount,
       cuotasPendientesTotales,
-      validacionesFhir: logsFhir.length,
     };
-  }, [inscripciones, pacientesApi, logsFhir]);
+  }, [inscripciones]);
+
+  const abrirModalInscripcion = () => {
+    setErrorForm(null);
+    setNpRut("");
+    setNpNombreCompleto("");
+    setTipoProgramaSel("GES_AUGE");
+    setSelMedId(0);
+    setDosisMensual(30);
+    setCuotasTotales(12);
+    setFechaInicio(enDias(0));
+    setModalInscripcion(true);
+  };
 
   const guardarNuevaInscripcion = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorForm(null);
     if (!puedeEditar) {
-      avisar("Acceso restringido (RBAC): Solo personal de Farmacia puede inscribir beneficiarios.");
+      avisar("Acceso restringido (RBAC): Solo personal de Farmacia puede inscribir pacientes.");
       return;
     }
 
-    try {
-      let pacienteIdFinal = selPacienteId;
-      let pacNombre =
-        pacientesApi.find((p) => p.id === selPacienteId)?.nombre_completo || "Beneficiario FONASA";
-      let pacRut = pacientesApi.find((p) => p.id === selPacienteId)?.rut || "12345678-5";
+    const val = validarRutChilenoModulo11(npRut);
+    if (!val.esValido) {
+      setErrorForm(val.mensajeError || "El RUT ingresado no es válido según Módulo 11.");
+      return;
+    }
+    const nombreLimpio = npNombreCompleto.trim();
+    if (!nombreLimpio) {
+      setErrorForm("Ingrese el nombre completo del paciente.");
+      return;
+    }
+    if (!selMedId) {
+      setErrorForm("Seleccione el medicamento asignado al programa.");
+      return;
+    }
 
-      if (modoNuevoPaciente) {
-        const val = validarRutChilenoModulo11(npRut);
-        if (!val.esValido) {
-          setErrorForm(val.mensajeError || "El RUT del paciente no cumple con Módulo 11.");
-          return;
-        }
-        if (!npNombres.trim() || !npApellidos.trim()) {
-          setErrorForm("Complete nombres y apellidos del paciente beneficiario.");
-          return;
-        }
+    setGuardandoInscripcion(true);
+    try {
+      const rutFormateado = formatearRut(npRut);
+      const partes = nombreLimpio.split(/\s+/);
+      const nombres = partes[0];
+      const apellidos = partes.slice(1).join(" ") || "Paciente APS";
+
+      // Buscar paciente existente por RUT o crearlo manualmente
+      const existente = pacientesApi.find(
+        (p) => formatearRut(p.rut) === rutFormateado || p.rut === val.rutNormalizado
+      );
+      let pacienteIdFinal = existente?.id ?? 0;
+
+      if (!pacienteIdFinal) {
         try {
           const pacCreado = await crearPacienteAPI({
             rut: val.rutNormalizado,
-            nombres: npNombres.trim(),
-            apellidos: npApellidos.trim(),
-            fecha_nacimiento: npFechaNac,
-            telefono: npTelefono.trim() || "+56900000000",
-            direccion: npDireccion.trim() || "Jurisdicción CESFAM",
-            tramo_fonasa: npTramo,
-            patologias_declaradas: npPatologias.trim() || "Programa APS",
+            nombres,
+            apellidos,
+            fecha_nacimiento: "1970-01-01",
+            telefono: "+56900000000",
+            direccion: "Jurisdicción CESFAM",
+            tramo_fonasa: "B",
+            patologias_declaradas: tipoProgramaSel === "GES_AUGE" ? "Programa GES" : "Paciente Crónico",
           });
           pacienteIdFinal = pacCreado.id;
-          pacNombre = pacCreado.nombre_completo;
-          pacRut = pacCreado.rut;
           setPacientesApi((prev) => [pacCreado, ...prev]);
         } catch {
           pacienteIdFinal = Date.now();
-          pacNombre = `${npNombres.trim()} ${npApellidos.trim()}`;
-          pacRut = val.rutNormalizado;
-          setPacientesApi((prev) => [
-            {
-              id: pacienteIdFinal,
-              rut: pacRut,
-              nombres: npNombres.trim(),
-              apellidos: npApellidos.trim(),
-              nombre_completo: pacNombre,
-              fecha_nacimiento: npFechaNac,
-              sexo: "I",
-              telefono: npTelefono.trim() || "+56900000000",
-              direccion: npDireccion.trim() || "Jurisdicción CESFAM",
-              sector_cesfam: "SECTOR_AZUL",
-              tramo_fonasa: npTramo,
-              patologias_declaradas: npPatologias.trim(),
-              activo: true,
-            },
-            ...prev,
-          ]);
         }
       }
 
-      const fechaVencCob = enDias(Math.max(30, cuotasTotales * 30));
+      const fechaVencCob = sumarDiasIso(fechaInicio, Math.max(30, cuotasTotales * 30));
       try {
         const creada = await crearInscripcionProgramaAPI({
           paciente: pacienteIdFinal,
@@ -389,7 +338,7 @@ export const ProgramasSalud: React.FC<{
           medicamento: selMedId,
           dosis_mensual_unidades: Math.max(1, dosisMensual),
           cuotas_totales_autorizadas: Math.max(1, cuotasTotales),
-          fecha_proximo_retiro: fechaProximoRetiro,
+          fecha_proximo_retiro: fechaInicio,
           fecha_vencimiento_cobertura: fechaVencCob,
         });
         setInscripciones((prev) => [creada, ...prev]);
@@ -399,8 +348,8 @@ export const ProgramasSalud: React.FC<{
         const local: InscripcionProgramaSaludDTO = {
           id: Date.now(),
           paciente: pacienteIdFinal,
-          paciente_nombre: pacNombre,
-          paciente_rut: pacRut,
+          paciente_nombre: nombreLimpio,
+          paciente_rut: rutFormateado,
           programa: progObj.id,
           programa_nombre: progObj.nombre,
           medicamento: medObj.id,
@@ -410,9 +359,9 @@ export const ProgramasSalud: React.FC<{
           cuotas_consumidas: 0,
           cuotas_pendientes: Math.max(1, cuotasTotales),
           tiene_cuota_disponible: true,
-          fecha_inscripcion: enDias(0),
+          fecha_inscripcion: fechaInicio,
           fecha_ultimo_retiro: null,
-          fecha_proximo_retiro: fechaProximoRetiro,
+          fecha_proximo_retiro: fechaInicio,
           fecha_vencimiento_cobertura: fechaVencCob,
           estado: "ACTIVA",
         };
@@ -420,13 +369,28 @@ export const ProgramasSalud: React.FC<{
       }
 
       setModalInscripcion(false);
-      avisar(`✓ Beneficiario ${pacNombre} adscrito con ${cuotasTotales} cuotas gratuitas.`);
+      registrarEventoAuditoriaLocal({
+        operacion: "Inscripción en Programa GES / Crónicos",
+        registroAfectado: `${nombreLimpio} (${rutFormateado}) · ${cuotasTotales} cuotas`,
+        entidad: "InscripcionProgramaSalud",
+        rolOverride: rol,
+        detalle: {
+          paciente_nombre: nombreLimpio,
+          paciente_rut: rutFormateado,
+          tipo_programa: tipoProgramaSel,
+          dosis_mensual: dosisMensual,
+          cuotas_totales: cuotasTotales,
+        },
+      });
+      avisar(`Paciente ${nombreLimpio} inscrito con ${cuotasTotales} cuotas mensuales.`);
     } catch (err: unknown) {
       setErrorForm(err instanceof Error ? err.message : "Error al registrar la inscripción.");
+    } finally {
+      setGuardandoInscripcion(false);
     }
   };
 
-  const cambiarEstadoOCuotas = async (
+  const actualizarInscripcion = async (
     insc: InscripcionProgramaSaludDTO,
     cambios: Partial<InscripcionProgramaSaludDTO>,
     mensajeOk: string
@@ -453,48 +417,38 @@ export const ProgramasSalud: React.FC<{
     avisar(mensajeOk);
   };
 
-  const ejecutarValidacionFHIR = async (pacienteId: number, pacienteNombre: string, pacienteRut: string) => {
-    try {
-      const log = await validarCoberturaFHIRAPI(pacienteId);
-      setLogsFhir((prev) => [log, ...prev.filter((x) => x.id !== log.id)]);
-      setFhirSeleccionado(log);
-      avisar(`✓ Cobertura gratuita FONASA/GES validada en Bus HL7 FHIR R4 para ${pacienteNombre}.`);
-    } catch {
-      const simulado: HL7FHIRValidationLogRecord = {
-        id: Date.now(),
-        transaction_uuid: `fhir-r4-${Date.now()}`,
-        paciente_rut: pacienteRut,
-        paciente_nombre: pacienteNombre,
-        bus_endpoint: "https://interoperabilidad.minsal.cl/fhir/r4/$validate-ges-fonasa",
-        fhir_version: "4.0.1 (R4-CL)",
-        tramo_fonasa_confirmado: "A",
-        cobertura_gratuita_confirmada: true,
-        estado_validacion: "VALIDADO_MINSAL_FONASA",
-        patient_resource: {
-          resourceType: "Patient",
-          identifier: [{ system: "urn:oid:2.16.152.1.2.1.1", value: pacienteRut }],
-          name: [{ text: pacienteNombre }],
-        },
-        coverage_resource: {
-          resourceType: "Coverage",
-          status: "active",
-          type: { text: "FONASA Copago Cero APS (100% Gratuito)" },
-        },
-        medication_request_resource: {
-          resourceType: "MedicationRequest",
-          status: "active",
-          intent: "order",
-        },
-        operation_outcome_resource: {
-          resourceType: "OperationOutcome",
-          issue: [{ severity: "information", diagnostics: "Cobertura GES/APS verificada sin copago." }],
-        },
-        fecha_validacion: new Date().toISOString(),
-      };
-      setLogsFhir((prev) => [simulado, ...prev]);
-      setFhirSeleccionado(simulado);
-      avisar(`✓ Cobertura FONASA Copago Cero verificada en estándar HL7 FHIR R4.`);
-    }
+  const registrarRetiroCuota = (insc: InscripcionProgramaSaludDTO) => {
+    if (insc.estado !== "ACTIVA" || insc.cuotas_pendientes <= 0) return;
+    const nuevasConsumidas = insc.cuotas_consumidas + 1;
+    const finalizo = nuevasConsumidas >= insc.cuotas_totales_autorizadas;
+    const hoy = enDias(0);
+    const proximo = enDias(30);
+
+    registrarEventoAuditoriaLocal({
+      operacion: "Retiro de Cuota Programa GES / Crónicos",
+      registroAfectado: `${insc.paciente_nombre} (${insc.paciente_rut}) · Cuota ${nuevasConsumidas}/${insc.cuotas_totales_autorizadas}`,
+      entidad: "InscripcionProgramaSalud",
+      rolOverride: rol,
+      detalle: {
+        programa: insc.programa_nombre,
+        medicamento: insc.medicamento_nombre,
+        cuota_registrada: nuevasConsumidas,
+        cuotas_totales: insc.cuotas_totales_autorizadas,
+        proximo_retiro: proximo,
+      },
+    });
+    actualizarInscripcion(
+      insc,
+      {
+        cuotas_consumidas: nuevasConsumidas,
+        fecha_ultimo_retiro: hoy,
+        fecha_proximo_retiro: proximo,
+        estado: finalizo ? "FINALIZADA" : "ACTIVA",
+      },
+      finalizo
+        ? `Retiro cuota ${nuevasConsumidas}/${insc.cuotas_totales_autorizadas} registrado. Ciclo finalizado para ${insc.paciente_nombre}.`
+        : `Retiro cuota ${nuevasConsumidas}/${insc.cuotas_totales_autorizadas} registrado. Próximo retiro: ${proximo}.`
+    );
   };
 
   const guardarNuevoPrograma = async (e: React.FormEvent) => {
@@ -507,7 +461,7 @@ export const ProgramasSalud: React.FC<{
         tipo_programa: progTipo,
         numero_garantia_ges: progTipo === "GES_AUGE" && progGarantia ? Number(progGarantia) : null,
         periodicidad_retiro_dias: Math.max(7, progPeriodicidad),
-        descripcion: progDesc.trim() || "Programa ministerial de cobertura gratuita en APS.",
+        descripcion: progDesc.trim() || "Programa de cobertura farmacológica gratuita.",
       });
       setProgramas((prev) => [creado, ...prev]);
     } catch {
@@ -519,7 +473,7 @@ export const ProgramasSalud: React.FC<{
           tipo_programa: progTipo,
           numero_garantia_ges: progTipo === "GES_AUGE" && progGarantia ? Number(progGarantia) : null,
           periodicidad_retiro_dias: Math.max(7, progPeriodicidad),
-          descripcion: progDesc.trim() || "Programa ministerial APS.",
+          descripcion: progDesc.trim() || "Programa de cobertura gratuita.",
           activo: true,
         },
         ...prev,
@@ -528,35 +482,38 @@ export const ProgramasSalud: React.FC<{
     setModalPrograma(false);
     setProgCodigo("");
     setProgNombre("");
+    setProgGarantia("");
     setProgDesc("");
-    avisar(`✓ Programa "${progNombre.trim()}" registrado en el catálogo MINSAL.`);
+    avisar(`Programa "${progNombre.trim()}" agregado al catálogo.`);
   };
 
   return (
     <div className="space-y-6">
       <PageTitle
         icon={<HeartPulse size={26} />}
-        title="Programas de Salud Pública (GES/AUGE y Crónicos)"
-        subtitle="Control de pacientes adscritos, cuotas periódicas gratuitas y validación de cobertura FONASA en Bus HL7 FHIR R4"
+        title="Programas GES y Crónicos"
+        subtitle="Control manual de pacientes inscritos en programas GES/AUGE y crónicos, junto con sus cuotas periódicas de entrega"
       />
 
       <HelpBanner
-        titulo="Gestión de Programas GES/AUGE, Crónicos e Interoperabilidad MINSAL (RF-10)"
+        titulo="Control de Programas GES y Crónicos (RF-10)"
         pasos={[
-          "Consulte e inscriba pacientes beneficiarios FONASA (Tramos A, B, C y D — Copago Cero APS) asignando medicamento y cuotas mensuales.",
-          "Pulse 'Validar Cobertura FHIR' en cualquier paciente para verificar en línea su gratuidad y auditar los recursos JSONB HL7 FHIR R4.",
-          "Exporte la nómina oficial de cuotas GES/Crónicos en PDF o Excel directamente desde el motor institucional.",
+          "Inscriba manualmente pacientes indicando RUT (Módulo 11), programa (GES o Crónicos), medicamento y cantidad de cuotas.",
+          "Registre retiros de cuota (+30 días automático), renueve ciclos finalizados o suspenda/active tratamientos.",
+          "Exporte la nómina actualizada de pacientes y cuotas a PDF o Excel.",
         ]}
       />
 
-      {/* KPIs Superiores */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 3 Tarjetas KPI Superiores */}
+      <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border-2 border-[#F5C2C6] bg-[#FCF0F1] p-4 shadow-sm">
           <p className="text-xs font-black uppercase tracking-wider text-[#9E0E15]">
-            Beneficiarios FONASA
+            Pacientes en Programa
           </p>
           <p className="mt-1 text-3xl font-black text-[#1C0D0F]">{kpis.totalPacientes}</p>
-          <p className="text-xs font-semibold text-slate-600">Copago Cero APS (100% Gratuito)</p>
+          <p className="text-xs font-semibold text-slate-600">
+            Total inscritos en programas de salud
+          </p>
         </div>
 
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-sm">
@@ -565,32 +522,22 @@ export const ProgramasSalud: React.FC<{
           </p>
           <p className="mt-1 text-3xl font-black text-emerald-950">{kpis.activasCount}</p>
           <p className="text-xs font-semibold text-emerald-800">
-            {kpis.gesCount} GES/AUGE · {kpis.cronicosCount} Crónicos/FOFAR
+            {kpis.gesCount} GES · {kpis.cronicosCount} Crónicos
           </p>
         </div>
 
         <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-sm">
           <p className="text-xs font-black uppercase tracking-wider text-amber-900">
-            Cuotas Pendientes (Ciclo)
+            Retiros Próximos / Pendientes
           </p>
           <p className="mt-1 text-3xl font-black text-amber-950">{kpis.cuotasPendientesTotales}</p>
           <p className="text-xs font-semibold text-amber-800">
-            Proyectadas en algoritmo CENABAST 90d
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 shadow-sm">
-          <p className="text-xs font-black uppercase tracking-wider text-sky-900">
-            Interoperabilidad HL7 FHIR
-          </p>
-          <p className="mt-1 text-3xl font-black text-sky-950">{kpis.validacionesFhir}</p>
-          <p className="text-xs font-semibold text-sky-800">
-            Transacciones JSONB MINSAL/FONASA
+            Cuotas por entregar en ciclos activos
           </p>
         </div>
       </div>
 
-      {/* Pestañas y Exportación Oficial */}
+      {/* 2 Pestañas Esenciales + Exportación PDF/Excel */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="flex flex-wrap gap-2">
           <button
@@ -603,7 +550,7 @@ export const ProgramasSalud: React.FC<{
             }`}
           >
             <CalendarClock size={17} />
-            <span>Cuotas y Beneficiarios ({inscripciones.length})</span>
+            <span>Pacientes y Cuotas ({inscripciones.length})</span>
           </button>
 
           <button
@@ -616,40 +563,19 @@ export const ProgramasSalud: React.FC<{
             }`}
           >
             <Activity size={17} />
-            <span>Catálogo Programas MINSAL ({programas.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab("fhir")}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-black transition ${
-              tab === "fhir"
-                ? "bg-[#C4121A] text-white shadow-sm"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            <Code2 size={17} />
-            <span>Bus HL7 FHIR R4 ({logsFhir.length})</span>
+            <span>Catálogo de Programas (GES / Crónicos) ({programas.length})</span>
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={cargarDesdeBackend}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw size={14} className={cargando ? "animate-spin" : ""} />
-            <span>Sincronizar</span>
-          </button>
-          <button
-            type="button"
             onClick={() =>
               descargarReporteOficialBackend("pdf", "programas_salud")
-                .then(() => avisar("✓ Reporte PDF de Programas GES/Crónicos descargado."))
+                .then(() => avisar("Reporte PDF de Programas GES/Crónicos descargado."))
                 .catch((e) => avisar(e.message))
             }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#C4121A] px-3.5 py-2 text-xs font-black text-white hover:bg-[#9E0E15]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#9E0E15] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#7A0A10]"
           >
             <FileText size={14} />
             <span>PDF Oficial</span>
@@ -658,10 +584,10 @@ export const ProgramasSalud: React.FC<{
             type="button"
             onClick={() =>
               descargarReporteOficialBackend("xlsx", "programas_salud")
-                .then(() => avisar("✓ Planilla Excel (.xlsx) de Programas GES/Crónicos descargada."))
+                .then(() => avisar("Planilla Excel (.xlsx) de Programas GES/Crónicos descargada."))
                 .catch((e) => avisar(e.message))
             }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-black text-white hover:bg-emerald-800"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800"
           >
             <FileSpreadsheet size={14} />
             <span>Excel (.xlsx)</span>
@@ -669,192 +595,244 @@ export const ProgramasSalud: React.FC<{
         </div>
       </div>
 
-      {/* ================= TAB 1: CUOTAS Y BENEFICIARIOS ================= */}
+      {/* PESTAÑA 1: PACIENTES Y CUOTAS */}
       {tab === "inscripciones" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-1 flex-wrap items-center gap-2.5">
-              <div className="relative min-w-[240px] flex-1 max-w-md">
-                <Search size={16} className="absolute left-3.5 top-3 text-slate-400" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search
+                  size={16}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
                 <input
-                  type="search"
+                  type="text"
                   value={busqueda}
                   onChange={(e) => setBusqueda(e.target.value)}
-                  placeholder="Buscar por RUT, nombre de paciente, programa o fármaco..."
-                  className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs font-semibold text-slate-800 focus:border-[#C4121A] focus:outline-none"
+                  placeholder="Buscar por RUT, nombre, programa o fármaco..."
+                  className="w-72 rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 focus:border-[#C4121A] focus:outline-none"
                 />
               </div>
 
               <select
                 value={filtroTipo}
-                onChange={(e) => setFiltroTipo(e.target.value as any)}
-                className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-extrabold text-slate-800"
+                onChange={(e) =>
+                  setFiltroTipo(e.target.value as "TODOS" | "GES" | "CRONICO" | "ACTIVA")
+                }
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700"
               >
                 <option value="TODOS">Todos los programas</option>
-                <option value="GES">Solo GES / AUGE</option>
-                <option value="CRONICO">Solo Crónicos / FOFAR</option>
-                <option value="ACTIVA">Solo Inscripciones Activas</option>
+                <option value="GES">Solo GES</option>
+                <option value="CRONICO">Solo Crónicos</option>
+                <option value="ACTIVA">Solo Activas</option>
               </select>
             </div>
 
             {puedeEditar && (
               <button
                 type="button"
-                onClick={() => {
-                  setErrorForm(null);
-                  setModalInscripcion(true);
-                }}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#C4121A] px-4 py-2.5 text-xs font-black text-white shadow hover:bg-[#9E0E15]"
+                onClick={abrirModalInscripcion}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#C4121A] px-4 py-2.5 text-sm font-black text-white shadow-sm hover:bg-[#9E0E15]"
               >
-                <UserPlus size={16} />
+                <UserPlus size={17} />
                 <span>+ Inscribir Beneficiario en Programa</span>
               </button>
             )}
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <table className="w-full border-collapse text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-[#FBEBEB] text-xs font-extrabold uppercase text-[#1C0D0F]">
-                  <th className="px-4 py-3">Paciente Beneficiario</th>
-                  <th className="px-4 py-3">Programa MINSAL</th>
-                  <th className="px-4 py-3">Medicamento / Dosis Mensual</th>
-                  <th className="px-4 py-3">Control de Cuotas</th>
-                  <th className="px-4 py-3">Próximo Retiro</th>
-                  <th className="px-4 py-3 text-right">Cobertura y Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {inscripcionesFiltradas.map((insc) => {
-                  const pct =
-                    insc.cuotas_totales_autorizadas > 0
-                      ? Math.min(
-                          100,
-                          Math.round((insc.cuotas_consumidas / insc.cuotas_totales_autorizadas) * 100)
-                        )
-                      : 0;
-                  return (
-                    <tr key={insc.id} className="hover:bg-slate-50/80">
-                      <td className="px-4 py-3.5">
-                        <p className="font-extrabold text-[#1C0D0F]">{insc.paciente_nombre}</p>
-                        <p className="font-mono text-xs font-semibold text-slate-600">
-                          RUT: {formatearRut(insc.paciente_rut)}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="inline-block rounded-lg bg-red-50 border border-red-200 px-2.5 py-1 text-xs font-extrabold text-[#9E0E15]">
-                          {insc.programa_nombre}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <p className="font-bold text-slate-900">{insc.medicamento_nombre}</p>
-                        <p className="text-xs text-slate-500">
-                          {insc.dosis_mensual_unidades} u. cada 30 días (Gratuito)
-                        </p>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center justify-between text-xs font-bold">
-                          <span>
-                            {insc.cuotas_consumidas} / {insc.cuotas_totales_autorizadas} cuotas
-                          </span>
-                          <span className="text-emerald-800">{insc.cuotas_pendientes} pend.</span>
-                        </div>
-                        <div className="mt-1 h-2 w-36 overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            className={`h-full ${
-                              insc.cuotas_pendientes === 0 ? "bg-amber-500" : "bg-emerald-600"
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="font-mono text-xs font-bold text-slate-800 block">
-                          {insc.fecha_proximo_retiro}
-                        </span>
-                        <span
-                          className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-black ${
-                            insc.estado === "ACTIVA"
-                              ? "bg-emerald-100 text-emerald-900"
-                              : insc.estado === "SUSPENDIDA"
-                              ? "bg-amber-100 text-amber-900"
-                              : "bg-slate-200 text-slate-700"
-                          }`}
-                        >
-                          {insc.estado}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            ejecutarValidacionFHIR(
-                              insc.paciente,
-                              insc.paciente_nombre,
-                              insc.paciente_rut
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-extrabold text-sky-900 hover:bg-sky-100"
-                          title="Validar gratuidad FONASA en Bus HL7 FHIR R4"
-                        >
-                          <ShieldCheck size={13} />
-                          <span>Validar FHIR</span>
-                        </button>
-
-                        {puedeEditar && insc.cuotas_pendientes === 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              cambiarEstadoOCuotas(
-                                insc,
-                                {
-                                  cuotas_totales_autorizadas: insc.cuotas_totales_autorizadas + 6,
-                                  estado: "ACTIVA",
-                                  fecha_vencimiento_cobertura: enDias(180),
-                                },
-                                `✓ Ciclo renovado (+6 cuotas autorizadas) para ${insc.paciente_nombre}.`
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-800"
-                          >
-                            +6 Cuotas
-                          </button>
-                        )}
-
-                        {puedeEditar && insc.cuotas_pendientes > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              cambiarEstadoOCuotas(
-                                insc,
-                                {
-                                  estado: insc.estado === "ACTIVA" ? "SUSPENDIDA" : "ACTIVA",
-                                },
-                                `✓ Estado actualizado para ${insc.paciente_nombre}.`
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                          >
-                            {insc.estado === "ACTIVA" ? "Suspender" : "Reactivar"}
-                          </button>
-                        )}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-[#FCF0F1] text-xs font-black uppercase text-[#5C1D22]">
+                  <tr>
+                    <th className="px-4 py-3">Paciente</th>
+                    <th className="px-4 py-3">Programa</th>
+                    <th className="px-4 py-3">Medicamento y Dosis Mensual</th>
+                    <th className="px-4 py-3">Control de Cuotas</th>
+                    <th className="px-4 py-3">Próximo Retiro y Estado</th>
+                    <th className="px-4 py-3 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {inscripcionesFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                        No se encontraron pacientes inscritos con ese criterio.
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  ) : (
+                    inscripcionesFiltradas.map((insc) => {
+                      const pct = Math.min(
+                        100,
+                        Math.round(
+                          (insc.cuotas_consumidas / Math.max(1, insc.cuotas_totales_autorizadas)) *
+                            100
+                        )
+                      );
+                      const unidadesPendientes =
+                        insc.cuotas_pendientes * insc.dosis_mensual_unidades;
+                      const esGes = insc.programa_nombre.toUpperCase().includes("GES");
+
+                      return (
+                        <tr key={insc.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900">{insc.paciente_nombre}</div>
+                            <div className="font-mono text-xs text-slate-500">
+                              RUT: {formatearRut(insc.paciente_rut)}
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-block rounded-lg px-2.5 py-1 text-xs font-bold ${
+                                esGes
+                                  ? "bg-red-50 text-[#9E0E15] border border-red-200"
+                                  : "bg-sky-50 text-sky-900 border border-sky-200"
+                              }`}
+                            >
+                              {insc.programa_nombre}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900">{insc.medicamento_nombre}</div>
+                            <div className="text-xs text-slate-500">
+                              {insc.dosis_mensual_unidades} u. cada 30 días (Gratuito)
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3 min-w-[180px]">
+                            <div className="flex items-center justify-between text-xs font-bold">
+                              <span className="text-slate-800">
+                                {insc.cuotas_consumidas} / {insc.cuotas_totales_autorizadas} cuotas
+                              </span>
+                              <span className="text-emerald-700">
+                                {unidadesPendientes} u. pend.
+                              </span>
+                            </div>
+                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className={`h-full rounded-full ${
+                                  insc.estado === "FINALIZADA"
+                                    ? "bg-amber-500"
+                                    : insc.estado === "SUSPENDIDA"
+                                    ? "bg-slate-400"
+                                    : "bg-emerald-600"
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <div className="font-mono text-xs font-bold text-slate-700">
+                              {insc.fecha_proximo_retiro}
+                            </div>
+                            <span
+                              className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[11px] font-black uppercase ${
+                                insc.estado === "ACTIVA"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : insc.estado === "FINALIZADA"
+                                  ? "bg-slate-200 text-slate-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {insc.estado === "ACTIVA"
+                                ? "Activa"
+                                : insc.estado === "FINALIZADA"
+                                ? "Finalizada"
+                                : "Suspendida"}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            {puedeEditar && (
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                {insc.estado === "ACTIVA" && insc.cuotas_pendientes > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => registrarRetiroCuota(insc)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
+                                  >
+                                    <CheckCircle2 size={14} />
+                                    <span>+ Registrar Retiro de Cuota</span>
+                                  </button>
+                                )}
+
+                                {(insc.estado === "FINALIZADA" || insc.cuotas_pendientes === 0) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      actualizarInscripcion(
+                                        insc,
+                                        {
+                                          cuotas_totales_autorizadas:
+                                            insc.cuotas_totales_autorizadas + 6,
+                                          estado: "ACTIVA",
+                                          fecha_proximo_retiro: enDias(0),
+                                        },
+                                        `Ciclo renovado (+6 cuotas) para ${insc.paciente_nombre}.`
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800 transition"
+                                  >
+                                    <RotateCcw size={13} />
+                                    <span>Renovar Cuotas</span>
+                                  </button>
+                                )}
+
+                                {insc.estado === "ACTIVA" ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      actualizarInscripcion(
+                                        insc,
+                                        { estado: "SUSPENDIDA" },
+                                        `Tratamiento de ${insc.paciente_nombre} suspendido.`
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                                  >
+                                    <PauseCircle size={13} />
+                                    <span>Suspender</span>
+                                  </button>
+                                ) : insc.estado === "SUSPENDIDA" ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      actualizarInscripcion(
+                                        insc,
+                                        { estado: "ACTIVA" },
+                                        `Tratamiento de ${insc.paciente_nombre} reactivado.`
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
+                                  >
+                                    <PlayCircle size={13} />
+                                    <span>Activar</span>
+                                  </button>
+                                ) : null}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* ================= TAB 2: CATÁLOGO DE PROGRAMAS MINSAL ================= */}
+      {/* PESTAÑA 2: CATÁLOGO DE PROGRAMAS (GES / CRÓNICOS) */}
       {tab === "programas" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-black text-slate-900">
-              Programas de Salud Pública Configurados
-            </h2>
+            <p className="text-sm text-slate-600">
+              Programas de salud configurados para la asignación manual de cuotas periódicas.
+            </p>
             {puedeEditar && (
               <button
                 type="button"
@@ -862,7 +840,7 @@ export const ProgramasSalud: React.FC<{
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#C4121A] px-4 py-2 text-xs font-black text-white hover:bg-[#9E0E15]"
               >
                 <Plus size={15} />
-                <span>+ Nuevo Programa MINSAL</span>
+                <span>Nuevo Programa</span>
               </button>
             )}
           </div>
@@ -871,291 +849,167 @@ export const ProgramasSalud: React.FC<{
             {programas.map((p) => (
               <div
                 key={p.id}
-                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-2"
+                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col justify-between gap-2"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="font-mono text-xs font-black text-[#C4121A]">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-bold text-slate-500">
                       {p.codigo_minsal}
                     </span>
-                    <h3 className="text-base font-black text-slate-900">{p.nombre}</h3>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                        p.tipo_programa === "GES_AUGE"
+                          ? "bg-red-50 text-[#9E0E15]"
+                          : "bg-sky-50 text-sky-900"
+                      }`}
+                    >
+                      {p.tipo_programa === "GES_AUGE" ? "GES / AUGE" : "Crónicos"}
+                    </span>
                   </div>
-                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-900">
-                    Retiro c/{p.periodicidad_retiro_dias}d
-                  </span>
+                  <h3 className="mt-1.5 text-base font-black text-slate-900">{p.nombre}</h3>
+                  <p className="mt-1 text-xs text-slate-600">{p.descripcion}</p>
                 </div>
-                <p className="text-xs text-slate-600">{p.descripcion}</p>
+                <div className="pt-2 border-t border-slate-100 text-xs font-semibold text-slate-500 flex items-center justify-between">
+                  <span>Periodicidad de retiro: cada {p.periodicidad_retiro_dias} días</span>
+                  <span className="text-emerald-700 font-bold">Activo</span>
+                </div>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* ================= TAB 3: BUS INTEROPERABILIDAD HL7 FHIR R4 ================= */}
-      {tab === "fhir" && (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 text-xs text-sky-950">
-            <strong>Interoperabilidad No Estructurada HL7 FHIR R4 (`JSONB` + Índices `GIN` en PostgreSQL):</strong>{" "}
-            Almacena nativamente los recursos clínicos estándar MINSAL Chile (`Patient`, `Coverage`,{" "}
-            `MedicationRequest` y `OperationOutcome`) acreditando cobertura gratuita FONASA sin copago.
-          </div>
-
-          {logsFhir.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              Aún no hay transacciones en esta vista. Pulse <strong>"Validar FHIR"</strong> sobre cualquier paciente en la pestaña de Cuotas para consultar el Bus MINSAL/FONASA en vivo.
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <table className="w-full text-left text-xs sm:text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-black uppercase text-slate-600">
-                  <tr>
-                    <th className="px-4 py-3">UUID Transacción</th>
-                    <th className="px-4 py-3">Beneficiario</th>
-                    <th className="px-4 py-3">Tramo FONASA</th>
-                    <th className="px-4 py-3">Estado Bus MINSAL</th>
-                    <th className="px-4 py-3 text-right">Documento JSONB</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {logsFhir.map((l) => (
-                    <tr key={l.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-mono text-xs font-bold text-sky-900">
-                        {String(l.transaction_uuid).slice(0, 18)}...
-                      </td>
-                      <td className="px-4 py-3 font-bold text-slate-900">
-                        {l.paciente_nombre} ({l.paciente_rut})
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-black text-emerald-900">
-                          FONASA {l.tramo_fonasa_confirmado} · Copago $0
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-slate-700">
-                        {l.estado_validacion}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setFhirSeleccionado(l)}
-                          className="rounded-lg border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-900 hover:bg-sky-100"
-                        >
-                          Ver Recursos JSONB
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ================= MODAL: INSCRIBIR BENEFICIARIO ================= */}
+      {/* MODAL MANUAL: + INSCRIBIR BENEFICIARIO EN PROGRAMA */}
       {modalInscripcion && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-lg font-black text-slate-900">
-                Inscribir Paciente en Programa GES / Crónicos
-              </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-slate-900 px-6 py-4 text-white">
+              <div className="flex items-center gap-2">
+                <UserPlus size={18} className="text-red-400" />
+                <h3 className="text-sm font-extrabold">Inscribir Beneficiario en Programa</h3>
+              </div>
               <button
                 type="button"
                 onClick={() => setModalInscripcion(false)}
-                className="rounded-full p-1 text-slate-500 hover:bg-slate-100"
+                className="rounded-lg p-1 hover:bg-white/10"
               >
-                <X size={20} />
+                <X size={16} />
               </button>
             </div>
 
-            {errorForm && (
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-800">
-                <AlertCircle size={16} />
-                <span>{errorForm}</span>
-              </div>
-            )}
+            <form onSubmit={guardarNuevaInscripcion} autoComplete="off" className="space-y-4 p-6 text-xs">
+              {errorForm && (
+                <div className="rounded-xl border border-red-300 bg-red-50 p-3 font-semibold text-red-800">
+                  {errorForm}
+                </div>
+              )}
 
-            <form onSubmit={guardarNuevaInscripcion} className="mt-4 space-y-4 text-xs">
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModoNuevoPaciente(false)}
-                  className={`flex-1 rounded-xl py-2 font-black ${
-                    !modoNuevoPaciente
-                      ? "bg-[#C4121A] text-white"
-                      : "border border-slate-300 bg-slate-50 text-slate-700"
-                  }`}
-                >
-                  Paciente Registrado
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModoNuevoPaciente(true)}
-                  className={`flex-1 rounded-xl py-2 font-black ${
-                    modoNuevoPaciente
-                      ? "bg-[#C4121A] text-white"
-                      : "border border-slate-300 bg-slate-50 text-slate-700"
-                  }`}
-                >
-                  + Registrar Nuevo Beneficiario FONASA
-                </button>
-              </div>
-
-              {!modoNuevoPaciente ? (
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block font-extrabold text-slate-700 mb-1">
-                    Seleccionar Paciente Beneficiario
+                  <label className="mb-1 block font-bold text-slate-700">
+                    RUT del Paciente (Módulo 11) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={npRut}
+                    onChange={(e) => setNpRut(e.target.value)}
+                    onBlur={() => setNpRut((r) => (r ? formatearRut(r) : r))}
+                    placeholder="12.345.678-5"
+                    className={`w-full rounded-xl border px-3 py-2 font-mono ${
+                      validacionRut && !validacionRut.esValido
+                        ? "border-red-500 bg-red-50"
+                        : "border-slate-300"
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">
+                    Nombre Completo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={npNombreCompleto}
+                    onChange={(e) => setNpNombreCompleto(e.target.value)}
+                    placeholder="Ej. María González Pérez"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">
+                    Tipo de Programa *
                   </label>
                   <select
-                    value={selPacienteId}
-                    onChange={(e) => setSelPacienteId(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-300 bg-white p-2.5 font-bold text-slate-900"
+                    value={tipoProgramaSel}
+                    onChange={(e) => setTipoProgramaSel(e.target.value as "GES_AUGE" | "CRONICO")}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold"
                   >
-                    {pacientesApi.map((p) => (
+                    <option value="GES_AUGE">GES / AUGE</option>
+                    <option value="CRONICO">Crónicos</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">
+                    Programa Específico *
+                  </label>
+                  <select
+                    value={selProgramaId}
+                    onChange={(e) => setSelProgramaId(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold"
+                  >
+                    {programasDelTipo.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.nombre_completo} — RUT {p.rut} (FONASA {p.tramo_fonasa})
+                        {p.nombre}
                       </option>
                     ))}
                   </select>
                 </div>
-              ) : (
-                <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">RUT Beneficiario *</label>
-                    <input
-                      required
-                      value={npRut}
-                      onChange={(e) => setNpRut(formatearRut(e.target.value))}
-                      placeholder="12.345.678-5"
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-mono font-bold"
-                    />
-                    {validacionRutNuevo && !validacionRutNuevo.esValido && (
-                      <span className="text-[11px] font-bold text-red-600">
-                        {validacionRutNuevo.mensajeError}
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Tramo FONASA *</label>
-                    <select
-                      value={npTramo}
-                      onChange={(e) => setNpTramo(e.target.value as TramoFonasa)}
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                    >
-                      <option value="A">FONASA Tramo A (Copago $0)</option>
-                      <option value="B">FONASA Tramo B (Copago $0)</option>
-                      <option value="C">FONASA Tramo C (Copago Cero APS)</option>
-                      <option value="D">FONASA Tramo D (Copago Cero APS)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Nombres *</label>
-                    <input
-                      required
-                      value={npNombres}
-                      onChange={(e) => setNpNombres(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Apellidos *</label>
-                    <input
-                      required
-                      value={npApellidos}
-                      onChange={(e) => setNpApellidos(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Fecha Nacimiento</label>
-                    <input
-                      type="date"
-                      value={npFechaNac}
-                      onChange={(e) => setNpFechaNac(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Teléfono</label>
-                    <input
-                      value={npTelefono}
-                      onChange={(e) => setNpTelefono(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-bold"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block font-bold text-slate-700 mb-1">Dirección Domiciliaria</label>
-                    <input
-                      value={npDireccion}
-                      onChange={(e) => setNpDireccion(e.target.value)}
-                      placeholder="Ej: Pasaje Los Álamos #124, Sector Azul"
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-medium"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block font-bold text-slate-700 mb-1">
-                      Diagnóstico / Patología GES o Crónica (Cifrado AES-256 Ley 19.628)
-                    </label>
-                    <input
-                      value={npPatologias}
-                      onChange={(e) => setNpPatologias(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-white p-2 font-medium"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label className="block font-extrabold text-slate-700 mb-1">
-                  Programa de Salud Pública (GES/AUGE o Crónicos)
-                </label>
-                <select
-                  value={selProgramaId}
-                  onChange={(e) => setSelProgramaId(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-300 bg-white p-2.5 font-bold text-slate-900"
-                >
-                  {programas.map((pr) => (
-                    <option key={pr.id} value={pr.id}>
-                      [{pr.codigo_minsal}] {pr.nombre}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div>
-                <label className="block font-extrabold text-slate-700 mb-1">
-                  Medicamento Cubierto Gratuitamente
+                <label className="mb-1 block font-bold text-slate-700">
+                  Medicamento Asignado *
                 </label>
                 <select
+                  required
                   value={selMedId}
                   onChange={(e) => setSelMedId(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-300 bg-white p-2.5 font-bold text-slate-900"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold"
                 >
+                  <option value={0}>Seleccione medicamento...</option>
                   {meds.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.nombre_generico} {m.concentracion} ({m.codigo_cenabast})
+                      {m.nombre_generico} {m.concentracion} ({m.forma_farmaceutica})
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="block font-extrabold text-slate-700 mb-1">
-                    Unidades / Mes
+                  <label className="mb-1 block font-bold text-slate-700">
+                    Cantidad por Cuota Mensual *
                   </label>
                   <input
                     type="number"
                     min={1}
                     required
                     value={dosisMensual}
-                    onChange={(e) => setDosisMensual(Number(e.target.value) || 30)}
-                    className="w-full rounded-xl border border-slate-300 p-2 text-center font-black"
+                    onChange={(e) => setDosisMensual(Math.max(1, Number(e.target.value) || 1))}
+                    placeholder="Ej. 30 o 60"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
                   />
                 </div>
+
                 <div>
-                  <label className="block font-extrabold text-slate-700 mb-1">
-                    Cuotas Autorizadas
+                  <label className="mb-1 block font-bold text-slate-700">
+                    Total de Cuotas *
                   </label>
                   <input
                     type="number"
@@ -1163,25 +1017,27 @@ export const ProgramasSalud: React.FC<{
                     max={24}
                     required
                     value={cuotasTotales}
-                    onChange={(e) => setCuotasTotales(Number(e.target.value) || 12)}
-                    className="w-full rounded-xl border border-slate-300 p-2 text-center font-black"
+                    onChange={(e) => setCuotasTotales(Math.max(1, Number(e.target.value) || 1))}
+                    placeholder="Ej. 6 o 12"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
                   />
                 </div>
+
                 <div>
-                  <label className="block font-extrabold text-slate-700 mb-1">
-                    1° Retiro Programado
+                  <label className="mb-1 block font-bold text-slate-700">
+                    Fecha de Inicio *
                   </label>
                   <input
                     type="date"
                     required
-                    value={fechaProximoRetiro}
-                    onChange={(e) => setFechaProximoRetiro(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 p-2 font-bold"
+                    value={fechaInicio}
+                    onChange={(e) => setFechaInicio(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
                 <button
                   type="button"
                   onClick={() => setModalInscripcion(false)}
@@ -1191,10 +1047,10 @@ export const ProgramasSalud: React.FC<{
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#C4121A] px-5 py-2 font-black text-white hover:bg-[#9E0E15]"
+                  disabled={guardandoInscripcion}
+                  className="rounded-xl bg-[#C4121A] px-5 py-2 font-extrabold text-white hover:bg-[#9E0E15] disabled:opacity-50"
                 >
-                  <CheckCircle2 size={16} />
-                  <span>Confirmar Inscripción Gratuita</span>
+                  {guardandoInscripcion ? "Guardando..." : "Guardar Inscripción"}
                 </button>
               </div>
             </form>
@@ -1202,133 +1058,106 @@ export const ProgramasSalud: React.FC<{
         </div>
       )}
 
-      {/* ================= MODAL: NUEVO PROGRAMA MINSAL ================= */}
+      {/* MODAL MANUAL: NUEVO PROGRAMA */}
       {modalPrograma && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-black text-slate-900">Crear Programa de Salud Pública</h3>
-              <button type="button" onClick={() => setModalPrograma(false)}>
-                <X size={20} />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-slate-900 px-6 py-4 text-white">
+              <h3 className="text-sm font-extrabold">Nuevo Programa (GES / Crónicos)</h3>
+              <button
+                type="button"
+                onClick={() => setModalPrograma(false)}
+                className="rounded-lg p-1 hover:bg-white/10"
+              >
+                <X size={16} />
               </button>
             </div>
-            <form onSubmit={guardarNuevoPrograma} className="mt-4 space-y-3 text-xs">
-              <div>
-                <label className="block font-bold mb-1">Código MINSAL *</label>
-                <input
-                  required
-                  placeholder="Ej: GES-39-ASMA"
-                  value={progCodigo}
-                  onChange={(e) => setProgCodigo(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2 font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Nombre del Programa *</label>
-                <input
-                  required
-                  placeholder="Ej: GES #39 · Asma Bronquial Moderada y Grave"
-                  value={progNombre}
-                  onChange={(e) => setProgNombre(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2 font-bold"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={guardarNuevoPrograma} autoComplete="off" className="space-y-3 p-6 text-xs">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block font-bold mb-1">Tipo</label>
-                  <select
-                    value={progTipo}
-                    onChange={(e) => setProgTipo(e.target.value as any)}
-                    className="w-full rounded-xl border border-slate-300 p-2 font-bold"
-                  >
-                    <option value="GES_AUGE">GES / AUGE</option>
-                    <option value="CRONICO">Crónicos / FOFAR</option>
-                    <option value="APS_MINISTERIAL">Ministerial APS</option>
-                  </select>
+                  <label className="mb-1 block font-bold text-slate-700">Código *</label>
+                  <input
+                    type="text"
+                    required
+                    value={progCodigo}
+                    onChange={(e) => setProgCodigo(e.target.value)}
+                    placeholder="Ej. GES-39-ASMA"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">Periodicidad (días)</label>
+                  <label className="mb-1 block font-bold text-slate-700">Tipo *</label>
+                  <select
+                    value={progTipo}
+                    onChange={(e) => setProgTipo(e.target.value as "GES_AUGE" | "CRONICO")}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold"
+                  >
+                    <option value="GES_AUGE">GES / AUGE</option>
+                    <option value="CRONICO">Crónicos</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Nombre del Programa *</label>
+                <input
+                  type="text"
+                  required
+                  value={progNombre}
+                  onChange={(e) => setProgNombre(e.target.value)}
+                  placeholder="Ej. GES #39 · Asma Bronquial"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {progTipo === "GES_AUGE" && (
+                  <div>
+                    <label className="mb-1 block font-bold text-slate-700">N° Garantía GES</label>
+                    <input
+                      type="number"
+                      value={progGarantia}
+                      onChange={(e) => setProgGarantia(e.target.value)}
+                      placeholder="Ej. 39"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Periodicidad (días)</label>
                   <input
                     type="number"
                     min={7}
                     value={progPeriodicidad}
-                    onChange={(e) => setProgPeriodicidad(Number(e.target.value) || 30)}
-                    className="w-full rounded-xl border border-slate-300 p-2 font-bold"
+                    onChange={(e) => setProgPeriodicidad(Math.max(7, Number(e.target.value) || 30))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2"
                   />
                 </div>
               </div>
-              {progTipo === "GES_AUGE" && (
-                <div>
-                  <label className="block font-bold mb-1">N° Problema de Salud GES</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={progGarantia}
-                    onChange={(e) => setProgGarantia(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 p-2 font-bold"
-                  />
-                </div>
-              )}
               <div>
-                <label className="block font-bold mb-1">Descripción Normativa</label>
-                <textarea
-                  rows={2}
+                <label className="mb-1 block font-bold text-slate-700">Descripción</label>
+                <input
+                  type="text"
                   value={progDesc}
                   onChange={(e) => setProgDesc(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-2"
+                  placeholder="Breve descripción del programa..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
                 <button
                   type="button"
                   onClick={() => setModalPrograma(false)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 font-bold"
+                  className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-700"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#C4121A] px-4 py-2 font-black text-white"
+                  className="rounded-xl bg-[#C4121A] px-5 py-2 font-extrabold text-white hover:bg-[#9E0E15]"
                 >
                   Guardar Programa
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* ================= MODAL: VISOR RECURSOS HL7 FHIR R4 ================= */}
-      {fhirSeleccionado && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h3 className="text-base font-black text-slate-900">
-                  Certificado de Cobertura Gratuita · Bus HL7 FHIR R4 (MINSAL / FONASA)
-                </h3>
-                <p className="text-xs text-slate-600">
-                  Paciente: <strong>{fhirSeleccionado.paciente_nombre}</strong> (
-                  {fhirSeleccionado.paciente_rut}) · Tramo FONASA{" "}
-                  <strong>{fhirSeleccionado.tramo_fonasa_confirmado}</strong>
-                </p>
-              </div>
-              <button type="button" onClick={() => setFhirSeleccionado(null)}>
-                <X size={20} />
-              </button>
-            </div>
-            <pre className="mt-4 max-h-96 overflow-auto rounded-2xl bg-slate-950 p-4 font-mono text-[11px] text-emerald-300">
-              {JSON.stringify(
-                {
-                  Patient: fhirSeleccionado.patient_resource,
-                  Coverage: fhirSeleccionado.coverage_resource,
-                  MedicationRequest: fhirSeleccionado.medication_request_resource,
-                  OperationOutcome: fhirSeleccionado.operation_outcome_resource,
-                },
-                null,
-                2
-              )}
-            </pre>
           </div>
         </div>
       )}

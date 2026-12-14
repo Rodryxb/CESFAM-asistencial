@@ -104,8 +104,8 @@ const MODULOS_INICIO: ModuloInicio[] = [
   },
   {
     vista: "inventario",
-    titulo: "Consulta de Stock",
-    descripcion: "Catálogo completo y disponibilidad en recinto.",
+    titulo: "Arsenal Farmacológico",
+    descripcion: "Catálogo de medicamentos, control de stock mínimo y lotes FEFO.",
     icon: <Boxes size={26} aria-hidden />,
     cardBorderClass:
       "border-blue-200 hover:border-blue-600/60 hover:bg-blue-50/40 focus-visible:ring-blue-300",
@@ -115,8 +115,8 @@ const MODULOS_INICIO: ModuloInicio[] = [
   },
   {
     vista: "carros",
-    titulo: "Solicitud de Stock",
-    descripcion: "Reposición de Bodega Central, Carro de Paro y Unidosis.",
+    titulo: "Carros Clínicos",
+    descripcion: "Control de Carro de Paro, Carro Unidosis, uso y reposición con precinto.",
     icon: <Truck size={26} aria-hidden />,
     cardBorderClass:
       "border-amber-200 hover:border-amber-500/60 hover:bg-amber-50/40 focus-visible:ring-amber-300",
@@ -502,6 +502,10 @@ export const Inicio: React.FC<InicioProps> = ({
       registros: {
         texto: `${libroControlados.length + movimientosKardex.length} asientos`,
         tono: "neutro",
+      },
+      auditoria: {
+        texto: "Bitácora activa",
+        tono: "ok",
       },
       qf:
         alertasFrio > 0

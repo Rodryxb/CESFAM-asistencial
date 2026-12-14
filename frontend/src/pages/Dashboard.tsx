@@ -58,7 +58,7 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
-  const { meds, pedidosCarro, branding } = useMedicamentos();
+  const { meds, pedidosCarro, dispensaciones, branding } = useMedicamentos();
 
   // Controles de contexto en cabecera
   const [recinto, setRecinto] = useState<RecintoId>("CENTRAL");
@@ -90,13 +90,22 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
 
   const indicadoresPorCategoria = useMemo<IndicadorCategoriaDTO[]>(() => {
     if (indicadoresCategoriaApi.length > 0) return indicadoresCategoriaApi;
+    const dispensadoPorNombre = new Map<string, number>();
+    dispensaciones.forEach((d) => {
+      d.items.forEach((it) => {
+        const key = it.nombre.toLowerCase();
+        dispensadoPorNombre.set(key, (dispensadoPorNombre.get(key) || 0) + it.cantidad);
+      });
+    });
+
     const mapa = new Map<string, IndicadorCategoriaDTO>();
     meds.forEach((m, idx) => {
-      const cat = m.categoria_nombre || "Arsenal APS MINSAL";
+      const cat = m.categoria_nombre || "Arsenal Farmacia Universitaria";
       const bod = m.lotes.filter((l) => l.dias_para_vencer > 0).reduce((s, l) => s + l.stock_bodega, 0);
       const vit = m.lotes.filter((l) => l.dias_para_vencer > 0).reduce((s, l) => s + l.stock_vitrina, 0);
       const venc = m.lotes.filter((l) => l.dias_para_vencer > 0 && l.dias_para_vencer <= 90 && l.stock_total > 0).length;
       const crit = bod + vit <= m.stock_critico_alerta ? 1 : 0;
+      const dispMed = dispensadoPorNombre.get(m.nombre_generico.toLowerCase()) || 0;
       const prev = mapa.get(cat);
       if (prev) {
         prev.total_productos += 1;
@@ -105,6 +114,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
         prev.stock_total += bod + vit;
         prev.lotes_por_vencer_90d += venc;
         prev.productos_criticos += crit;
+        prev.unidades_dispensadas += dispMed;
       } else {
         mapa.set(cat, {
           categoria_id: idx + 1,
@@ -116,12 +126,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
           stock_total: bod + vit,
           lotes_por_vencer_90d: venc,
           productos_criticos: crit,
-          unidades_dispensadas: 30 * (idx + 1),
+          unidades_dispensadas: dispMed,
         });
       }
     });
     return Array.from(mapa.values()).sort((a, b) => b.stock_total - a.stock_total);
-  }, [indicadoresCategoriaApi, meds]);
+  }, [indicadoresCategoriaApi, meds, dispensaciones]);
 
   const cfgRecinto = RECINTOS.find((r) => r.id === recinto) ?? RECINTOS[0];
   const cfgPeriodo = PERIODOS.find((p) => p.id === periodo) ?? PERIODOS[0];
@@ -186,8 +196,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
 
     const unidadDestino =
       recinto === "SAPU" || fila.quiebreLocal === "SAPU"
-        ? "Urgencia SAPU / Box de Reanimación"
-        : "Farmacia Ambulatoria Central";
+        ? "Salón de Procedimientos / Box de Reanimación"
+        : "Farmacia Asistencial Central";
 
     const cant = Math.max(10, fila.cantidadSugerida || 30);
 
@@ -820,6 +830,72 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
           </div>
         </section>
 
+        {/* ================= ÚLTIMAS ENTREGAS DE MEDICAMENTOS (HISTORIAL REAL) ================= */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-black text-[#1C0D0F]">
+                Últimas Entregas de Medicamentos
+              </h2>
+              <p className="text-xs text-slate-600">
+                Registro reciente de dispensaciones con trazabilidad de paciente, fármaco y lote FEFO ({dispensaciones.length} en historial).
+              </p>
+            </div>
+            {setVista && (
+              <button
+                type="button"
+                onClick={() => setVista("registros")}
+                className="rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-extrabold text-slate-800 transition hover:bg-slate-100 cursor-pointer"
+              >
+                Ver Historial Completo →
+              </button>
+            )}
+          </div>
+          {dispensaciones.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-500">
+              Aún no se registran entregas de medicamentos en el historial.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-black uppercase text-slate-500">
+                    <th className="py-2 pr-3">Folio / Fecha</th>
+                    <th className="py-2 px-3">Paciente</th>
+                    <th className="py-2 px-3">Medicamentos Entregados</th>
+                    <th className="py-2 pl-3 text-right">Total Unid.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {dispensaciones.slice(0, 5).map((d) => {
+                    const totU = d.items.reduce((acc, it) => acc + it.cantidad, 0);
+                    return (
+                      <tr key={d.folio} className="hover:bg-slate-50/70">
+                        <td className="py-2 pr-3">
+                          <span className="font-mono font-bold text-slate-900">{d.folio}</span>
+                          <span className="block text-[11px] text-slate-500">{d.fechaHora}</span>
+                        </td>
+                        <td className="py-2 px-3">
+                          <span className="font-bold text-slate-800">{d.pacienteNombre}</span>
+                          <span className="block font-mono text-[11px] text-slate-500">{d.pacienteRut}</span>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">
+                          {d.items
+                            .slice(0, 2)
+                            .map((it) => `${it.nombre} (${it.cantidad} u. · ${it.lote})`)
+                            .join(" · ")}
+                          {d.items.length > 2 ? ` +${d.items.length - 2} más` : ""}
+                        </td>
+                        <td className="py-2 pl-3 text-right font-black text-slate-900">{totU} u.</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
         {/* ================= BARRA INFERIOR DE EXPORTACIÓN CON AIRE VISUAL (RF-16) ================= */}
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
           <div>
@@ -839,8 +915,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
             >
               <option value="inventario_fefo">Inventario Bodega/Vitrina y Lotes FEFO</option>
               <option value="indicadores_categorias">Indicadores por Categoría y Producto</option>
-              <option value="prediccion_cenabast">Predicción de Demanda 90d CENABAST</option>
-              <option value="dispensaciones">Historial de Entregas a Pacientes</option>
+              <option value="carros_clinicos">Carros Clínicos: Faltantes, Vencimientos y Consumo</option>
+              <option value="dispensaciones">Historial de Entregas de Medicamentos</option>
+              <option value="prediccion_cenabast">Proyección de Demanda a 90 días</option>
               <option value="programas_salud">Cuotas GES/AUGE y Pacientes Crónicos</option>
               <option value="movimientos_kardex">Kardex Histórico de Movimientos</option>
               <option value="libro_isp">Libro Digital de Controlados ISP</option>
@@ -883,7 +960,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
         <div className="border-b-2 border-black pb-3 mb-4 flex items-start justify-between">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider">
-              Ministerio de Salud · {branding.servicioSalud} · Red de Atención Primaria (APS)
+              {branding.nombreCentro} · {branding.servicioSalud}
             </p>
             <h1 className="text-lg font-black uppercase mt-0.5">
               Acta de Vigilancia de Stock, Cobertura y Caducidades FEFO — {cfgRecinto.label}

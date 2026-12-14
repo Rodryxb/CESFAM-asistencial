@@ -7,7 +7,7 @@
  */
 
 export type CodigoRolRBAC = "ADMIN" | "QF" | "TECNICO" | "CLINICO";
-export type TramoFonasa = "A" | "B" | "C" | "D";
+export type TramoFonasa = "A" | "B" | "C" | "D" | "P" | "I" | "NA" | "";
 export type SemaforoFEFO = "VERDE" | "AMARILLO" | "ROJO";
 export type TipoControlISP = "NO_CONTROLADO" | "PSICOTROPICO" | "ESTUPEFACIENTE";
 export type TipoRecetaMedica = "FISICA" | "DIGITAL" | "RETENIDA";
@@ -89,8 +89,8 @@ export interface PacienteBeneficiario {
   sexo: "F" | "M" | "I";
   telefono: string;
   direccion: string;
-  sector_cesfam: "SECTOR_AZUL" | "SECTOR_VERDE" | "SECTOR_ROJO" | "SECTOR_AMARILLO";
-  tramo_fonasa: TramoFonasa;
+  sector_cesfam?: "SALON_PRACTICA" | "SECTOR_AZUL" | "SECTOR_VERDE" | "SECTOR_ROJO" | "SECTOR_AMARILLO" | string;
+  tramo_fonasa?: TramoFonasa;
   patologias_declaradas: string;
   activo: boolean;
 }
@@ -182,6 +182,12 @@ export interface DetalleRecetaBackendDTO {
   receta: number;
   medicamento: number;
   medicamento_nombre: string;
+  medicamento_concentracion?: string;
+  medicamento_codigo_cenabast?: string;
+  medicamento_es_controlado?: boolean;
+  medicamento_tipo_controlado?: TipoControlISP;
+  medicamento_stock_vitrina?: number;
+  medicamento_stock_bodega?: number;
   posologia: string;
   cantidad_prescrita: number;
   cantidad_dispensada: number;
@@ -194,6 +200,8 @@ export interface RecetaMedicaBackendDTO {
   paciente: number;
   paciente_nombre: string;
   paciente_rut: string;
+  paciente_tramo?: TramoFonasa;
+  paciente_edad?: number;
   programa_salud: number | null;
   programa_nombre?: string | null;
   tipo_receta: TipoRecetaMedica;
@@ -205,9 +213,24 @@ export interface RecetaMedicaBackendDTO {
   fecha_vencimiento: string;
   estado: "VIGENTE" | "DISPENSADA_PARCIAL" | "DISPENSADA_TOTAL" | "VENCIDA" | "ANULADA";
   esta_vigente: boolean;
+  tiene_controlados?: boolean;
+  visada_qf?: boolean;
   folio_archivo_retenida: string;
   observaciones: string;
   detalles: DetalleRecetaBackendDTO[];
+}
+
+export interface ImpactoStockDispensacionDTO {
+  medicamento_id: number;
+  medicamento_nombre: string;
+  numero_lote: string;
+  fecha_vencimiento: string;
+  cantidad_entregada: number;
+  stock_anterior: number;
+  stock_posterior: number;
+  stock_total_medicamento: number;
+  stock_minimo: number;
+  en_quiebre: boolean;
 }
 
 export interface ValidacionArchivoRecetaDTO {
@@ -429,6 +452,9 @@ export interface ImmutableAuditDAGNode {
   timestamp: string;
   actor_rut: string;
   actor_role: CodigoRolRBAC | string;
+  actor_email?: string;
+  actor_nombre?: string;
+  actor_username?: string;
   ip_address: string;
   action_type: string;
   entity_type: string;

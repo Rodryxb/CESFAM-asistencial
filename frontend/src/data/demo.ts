@@ -41,14 +41,15 @@ export type Vista =
   | "reportes_stock"
   | "productos"
   | "registros"
+  | "auditoria"
   | "qf"
   | "admin";
 
 export const ROLES: { codigo: CodigoRolRBAC; nombre: string }[] = [
-  { codigo: "TECNICO", nombre: "Técnico en Farmacia" },
-  { codigo: "QF", nombre: "Q.F." },
-  { codigo: "CLINICO", nombre: "Personal Clínico" },
-  { codigo: "ADMIN", nombre: "Admin" },
+  { codigo: "TECNICO", nombre: "Estudiante / Practicante" },
+  { codigo: "QF", nombre: "Docente Q.F." },
+  { codigo: "CLINICO", nombre: "Prescriptor" },
+  { codigo: "ADMIN", nombre: "Coordinador / Admin" },
 ];
 
 /**
@@ -58,9 +59,9 @@ export const ROLES: { codigo: CodigoRolRBAC; nombre: string }[] = [
  */
 export const PERMISOS_VISTA: Record<CodigoRolRBAC, Vista[]> = {
   TECNICO: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros"],
-  QF: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros", "qf"],
-  CLINICO: ["inicio", "dashboard", "carros", "reportes_stock", "productos", "inventario", "registros"],
-  ADMIN: ["inicio", "dashboard", "inventario", "carros", "reportes_stock", "productos", "registros", "admin"],
+  QF: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros", "auditoria", "qf"],
+  CLINICO: ["inicio", "dashboard", "inventario", "carros", "productos"],
+  ADMIN: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros", "auditoria", "admin"],
 };
 
 export const semaforoDeDias = (dias: number, stock: number, critico: number): SemaforoFEFO => {
@@ -109,13 +110,13 @@ const med = (
   lotes: LoteFarmaceutico[]
 ): MedicamentoArsenal => ({
   id,
-  codigo_cenabast: `CEN-${String(id).padStart(4, "0")}`,
+  codigo_cenabast: `FARMA-${String(id).padStart(4, "0")}`,
   codigo_atc: `ATC-${id}`,
   nombre_generico: nombre,
   concentracion: conc,
   forma_farmaceutica: forma,
   unidad_medida: forma,
-  categoria_nombre: "Arsenal APS MINSAL",
+  categoria_nombre: "Arsenal Salón Universitario",
   es_controlado: false,
   tipo_controlado: "NO_CONTROLADO",
   requiere_receta_retenida: false,
@@ -1108,14 +1109,14 @@ export function crearMedicamentoCRUD(input: NuevoMedicamentoInput): MedicamentoA
 
   const nuevo: MedicamentoArsenal = {
     id: nuevoId,
-    codigo_cenabast: input.codigo_cenabast?.trim() || `CEN-${String(nuevoId).padStart(4, "0")}`,
+    codigo_cenabast: input.codigo_cenabast?.trim() || `FARMA-${String(nuevoId).padStart(4, "0")}`,
     codigo_atc: `ATC-${nuevoId}`,
     nombre_generico: input.nombre_generico.trim(),
     concentracion: input.concentracion.trim(),
     forma_farmaceutica: input.forma_farmaceutica.trim() || "Comprimido",
     unidad_medida: input.forma_farmaceutica.trim() || "Comprimido",
-    categoria_nombre: input.categoria_nombre.trim() || "Arsenal APS MINSAL",
-    descripcion: input.descripcion.trim() || "Medicamento del arsenal farmacológico asistencial CESFAM.",
+    categoria_nombre: input.categoria_nombre.trim() || "Arsenal Salón Universitario",
+    descripcion: input.descripcion.trim() || "Medicamento del inventario del salón de práctica universitario.",
     foto_url: input.foto_url || undefined,
     es_controlado: input.es_controlado,
     tipo_controlado: input.es_controlado ? input.tipo_controlado : "NO_CONTROLADO",
@@ -1655,9 +1656,9 @@ const cargarBrandingInicial = (): ConfigInstitucional => {
     // ignore
   }
   return {
-    sigla: "CESFAM",
-    nombreCentro: "Centro de Salud Familiar",
-    servicioSalud: "Servicio de Salud · Red Asistencial",
+    sigla: "FARMA-U",
+    nombreCentro: "Farmacia Asistencial Universitaria",
+    servicioSalud: "Salón de Práctica · Simulador de Entrega",
     logoUrl: "",
   };
 };

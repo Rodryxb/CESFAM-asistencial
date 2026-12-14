@@ -82,13 +82,13 @@ const ROLES_INICIALES: RolRBAC[] = [
     id: 1,
     codigo: "ADMIN",
     nombre: "Administrador",
-    descripcion: "Gestión completa de funcionarios, perfiles de acceso, configuración institucional y supervisión global.",
+    descripcion: "Gestión completa de funcionarios, perfiles de acceso, configuración institucional, auditoría y supervisión global.",
     puede_gestionar_usuarios: true,
     puede_gestionar_inventario: true,
-    puede_dispensar: false,
+    puede_dispensar: true,
     puede_autorizar_controlados_isp: false,
-    puede_solicitar_reposicion_carro: false,
-    puede_ejecutar_reposicion_carro: false,
+    puede_solicitar_reposicion_carro: true,
+    puede_ejecutar_reposicion_carro: true,
     puede_auditar_dag: true,
     requiere_mfa_obligatorio: true,
     total_usuarios: 1,
@@ -97,7 +97,7 @@ const ROLES_INICIALES: RolRBAC[] = [
     id: 2,
     codigo: "QF",
     nombre: "Químico Farmacéutico",
-    descripcion: "Supervisión técnica del inventario, lotes FEFO, autorización de recetas retenidas ISP y carros clínicos.",
+    descripcion: "Supervisión técnica del inventario, lotes FEFO, autorización de recetas retenidas ISP, reposición/precintado de carros y auditoría.",
     puede_gestionar_usuarios: false,
     puede_gestionar_inventario: true,
     puede_dispensar: true,
@@ -112,13 +112,13 @@ const ROLES_INICIALES: RolRBAC[] = [
     id: 3,
     codigo: "TECNICO",
     nombre: "Técnico en Farmacia",
-    descripcion: "Dispensación de medicamentos, actualización de stock Bodega/Vitrina y control GES/Crónicos.",
+    descripcion: "Dispensación de medicamentos, actualización de stock Bodega/Vitrina, control GES/Crónicos y uso de carros clínicos.",
     puede_gestionar_usuarios: false,
     puede_gestionar_inventario: true,
     puede_dispensar: true,
     puede_autorizar_controlados_isp: false,
-    puede_solicitar_reposicion_carro: false,
-    puede_ejecutar_reposicion_carro: true,
+    puede_solicitar_reposicion_carro: true,
+    puede_ejecutar_reposicion_carro: false,
     puede_auditar_dag: false,
     requiere_mfa_obligatorio: false,
     total_usuarios: 1,
@@ -835,16 +835,16 @@ export const Administracion: React.FC<{ avisar: (m: string) => void }> = ({ avis
     <>
       <PageTitle
         icon={<ShieldCheck size={26} />}
-        title="Configuración y Administración"
-        subtitle="Gestión clara de funcionarios del CESFAM, asignación de perfiles de acceso e identidad del establecimiento"
+        title="Coordinación y Administración del Salón"
+        subtitle="Gestión de docentes, estudiantes y practicantes, perfiles RBAC, reinicio de escenarios e identidad de la Farmacia Universitaria"
       />
 
       <HelpBanner
-        titulo="¿Cómo administrar los accesos del CESFAM?"
+        titulo="¿Cómo administrar la Farmacia Asistencial Universitaria?"
         pasos={[
-          "Revise el listado de funcionarios con su Nombre, RUT, Rol asignado y Estado Activo o Inactivo.",
-          "Use 'Crear Funcionario' o 'Editar / Asignar Rol' para registrar personal y definir su perfil de acceso.",
-          "En las pestañas siguientes puede revisar los permisos de cada rol o personalizar el nombre y logo del CESFAM.",
+          "Gestione docentes, coordinadores y estudiantes con su Nombre, RUT, Rol RBAC y Estado Activo o Inactivo.",
+          "En 'Gestión de Roles RBAC' puede revisar o ajustar los permisos granulares de cada perfil.",
+          "En 'Logo Institucional' puede personalizar el nombre, sigla y logo oficial de su universidad o facultad.",
         ]}
       />
 
