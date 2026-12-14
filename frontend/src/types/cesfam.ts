@@ -7,7 +7,7 @@
  */
 
 export type CodigoRolRBAC = "ADMIN" | "QF" | "TECNICO" | "CLINICO";
-export type TramoFonasa = "A" | "B" | "C" | "D" | "P" | "I" | "NA" | "";
+export type TramoFonasa = "A" | "B" | "C" | "D" | "P" | "NA" | "";
 export type SemaforoFEFO = "VERDE" | "AMARILLO" | "ROJO";
 export type TipoControlISP = "NO_CONTROLADO" | "PSICOTROPICO" | "ESTUPEFACIENTE";
 export type TipoRecetaMedica = "FISICA" | "DIGITAL" | "RETENIDA";

@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { BarChart3 } from "lucide-react";
+import { RegistroDispensacion } from "../../data/demo";
 import {
   obtenerSerieDispensaciones,
   obtenerSerieSemanal,
@@ -12,15 +13,54 @@ import {
 interface Props {
   recinto: RecintoId;
   periodo: PeriodoId;
+  dispensacionesReales?: RegistroDispensacion[];
 }
 
-export const DispensacionesSemanaChart: React.FC<Props> = ({ recinto, periodo }) => {
+export const DispensacionesSemanaChart: React.FC<Props> = ({
+  recinto,
+  periodo,
+  dispensacionesReales,
+}) => {
   const [indiceActivo, setIndiceActivo] = useState<number | null>(null);
 
-  const puntos: PuntoSerie[] =
-    periodo === "HOY"
+  const puntos: PuntoSerie[] = useMemo(() => {
+    if (dispensacionesReales && dispensacionesReales.length > 0) {
+      const hoy = new Date();
+      const diasNombres = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+      const diasLargos = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+      const serie7d: PuntoSerie[] = [];
+      for (let offset = 6; offset >= 0; offset--) {
+        const d = new Date(hoy.getTime() - offset * 86400000);
+        const iso = d.toISOString().slice(0, 10);
+        let cronicos = 0;
+        let ges = 0;
+        let morbilidad = 0;
+        dispensacionesReales.forEach((disp) => {
+          if ((disp.fechaHora || "").slice(0, 10) === iso) {
+            const p = (disp.programa || "").toLowerCase();
+            if (p.includes("ges")) ges += 1;
+            else if (p.includes("crónic") || p.includes("cronic") || p.includes("cardio")) cronicos += 1;
+            else morbilidad += 1;
+          }
+        });
+        serie7d.push({
+          clave: iso,
+          etiqueta: diasNombres[d.getDay()],
+          etiquetaLarga: `${diasLargos[d.getDay()]} ${iso}`,
+          cronicos,
+          ges,
+          morbilidad,
+          urgencia: 0,
+        });
+      }
+      if (serie7d.some((pt) => totalPunto(pt) > 0)) {
+        return serie7d;
+      }
+    }
+    return periodo === "HOY"
       ? obtenerSerieSemanal(recinto)
       : obtenerSerieDispensaciones(recinto, periodo);
+  }, [dispensacionesReales, periodo, recinto]);
 
   const totales = puntos.map(totalPunto);
   const sumaTotal = totales.reduce((a, b) => a + b, 0);

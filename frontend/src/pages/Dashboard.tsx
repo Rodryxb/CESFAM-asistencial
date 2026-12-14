@@ -40,9 +40,11 @@ import {
 } from "../data/demo";
 import {
   descargarReporteOficialBackend,
+  obtenerCarrosClinicosAPI,
   obtenerDashboardResumenAPI,
   obtenerPrediccionDemanda90Dias,
 } from "../services/cesfamApi";
+import { CarroClinicoDashboard } from "../data/dashboardMock";
 import { IndicadorCategoriaDTO, PrediccionDemandaMedicamento } from "../types/cesfam";
 
 const escaparHtml = (texto: string | number): string =>
@@ -69,12 +71,52 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
   const [tipoReporteBackend, setTipoReporteBackend] = useState<string>("inventario_fefo");
   const [indicadoresCategoriaApi, setIndicadoresCategoriaApi] = useState<IndicadorCategoriaDTO[]>([]);
   const [prediccionesCenabast, setPrediccionesCenabast] = useState<PrediccionDemandaMedicamento[]>([]);
+  const [carrosApiDashboard, setCarrosApiDashboard] = useState<CarroClinicoDashboard[]>([]);
 
   useEffect(() => {
     obtenerDashboardResumenAPI()
       .then((res) => {
         if (res.indicadores_por_categoria?.length) {
           setIndicadoresCategoriaApi(res.indicadores_por_categoria);
+        }
+      })
+      .catch(() => undefined);
+
+    obtenerCarrosClinicosAPI()
+      .then((lista) => {
+        if (Array.isArray(lista) && lista.length > 0) {
+          setCarrosApiDashboard(
+            lista.map((c) => {
+              const falt = c.dotacion.reduce(
+                (acc, d) => acc + Math.max(0, d.cantidad_estandar - d.cantidad_actual),
+                0
+              );
+              const totEst = c.dotacion.reduce((acc, d) => acc + d.cantidad_estandar, 0);
+              const totAct = c.dotacion.reduce((acc, d) => acc + d.cantidad_actual, 0);
+              const venc = c.dotacion.filter((d) => d.dias_para_vencer_lote <= 60).length;
+              return {
+                id: String(c.id),
+                nombre: c.nombre,
+                ubicacion: c.ubicacion_clinica,
+                recinto: c.tipo_carro === "CARRO_PARO" ? "SAPU" : "CENTRAL",
+                tipo: c.tipo_carro === "CARRO_PARO" ? "PARO" : "UNIDOSIS",
+                estado: falt > 0 ? "CRITICO" : venc > 0 ? "ATENCION" : "OPERATIVO",
+                nivelCarga: totEst > 0 ? Math.round((totAct / totEst) * 100) : 100,
+                detalles: [
+                  {
+                    etiqueta: "Faltantes",
+                    valor: falt > 0 ? `${falt} u.` : "0 u.",
+                    tono: falt > 0 ? "danger" : "ok",
+                  },
+                  {
+                    etiqueta: "Vencimientos ≤60d",
+                    valor: venc > 0 ? `${venc} lote(s)` : "Vigentes",
+                    tono: venc > 0 ? "warn" : "ok",
+                  },
+                ],
+              };
+            })
+          );
         }
       })
       .catch(() => undefined);
@@ -137,7 +179,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
   const cfgPeriodo = PERIODOS.find((p) => p.id === periodo) ?? PERIODOS[0];
 
   const filas = useMemo(() => construirFilasVigilancia(meds, recinto), [meds, recinto]);
-  const carrosDashboard = useMemo(() => construirCarrosDashboard(meds, recinto), [meds, recinto]);
+  const carrosDashboard = useMemo(
+    () => (carrosApiDashboard.length > 0 ? carrosApiDashboard : construirCarrosDashboard(meds, recinto)),
+    [carrosApiDashboard, meds, recinto]
+  );
 
   const seriePeriodo = useMemo(
     () => obtenerSerieDispensaciones(recinto, periodo),
@@ -694,7 +739,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ avisar, setVista }) => {
 
           {/* Columna Derecha (5 cols): Gráfico Semanal + Estado Carros Clínicos */}
           <div className="space-y-6 lg:col-span-5">
-            <DispensacionesSemanaChart recinto={recinto} periodo={periodo} />
+            <DispensacionesSemanaChart
+              recinto={recinto}
+              periodo={periodo}
+              dispensacionesReales={dispensaciones}
+            />
             <EstadoCarrosPanel
               carros={carrosDashboard}
               pedidosEnTransito={pedidosEnTransito}

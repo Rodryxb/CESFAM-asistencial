@@ -278,7 +278,7 @@ export const CarrosClinicos: React.FC<{
     [usuario?.first_name, usuario?.last_name].filter(Boolean).join(" ").trim() ||
     usuario?.username ||
     "Funcionario CESFAM";
-  const puedeReponer = rolActivo === "QF" || rolActivo === "ADMIN";
+  const puedeReponer = rolActivo === "QF" || rolActivo === "ADMIN" || rolActivo === "TECNICO";
   const puedeEditarCarros = rolActivo === "QF" || rolActivo === "ADMIN";
 
   const [carros, setCarros] = useState<CarroClinicoUI[]>(() => {

@@ -182,8 +182,7 @@ class Paciente(models.Model):
         TRAMO_B = "B", "FONASA Tramo B (Caso Simulado / Gratuidad)"
         TRAMO_C = "C", "FONASA Tramo C (Caso Simulado)"
         TRAMO_D = "D", "FONASA Tramo D (Caso Simulado)"
-        PARTICULAR = "P", "Particular / Comunidad Universitaria"
-        ISAPRE = "I", "ISAPRE / Convenio (Caso Simulado)"
+        PARTICULAR = "P", "Comunidad Universitaria / Gratuidad"
         NO_APLICA = "NA", "No Aplica / Paciente Simulado"
 
     class SectorCesfam(models.TextChoices):

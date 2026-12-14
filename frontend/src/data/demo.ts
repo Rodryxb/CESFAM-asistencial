@@ -60,8 +60,8 @@ export const ROLES: { codigo: CodigoRolRBAC; nombre: string }[] = [
 export const PERMISOS_VISTA: Record<CodigoRolRBAC, Vista[]> = {
   TECNICO: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros"],
   QF: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros", "auditoria", "qf"],
-  CLINICO: ["inicio", "dashboard", "inventario", "carros", "productos"],
-  ADMIN: ["inicio", "dashboard", "dispensacion", "programas", "inventario", "carros", "reportes_stock", "productos", "registros", "auditoria", "admin"],
+  CLINICO: ["inicio", "dashboard", "inventario", "carros", "reportes_stock", "productos"],
+  ADMIN: ["inicio", "dashboard", "inventario", "carros", "reportes_stock", "productos", "registros", "auditoria", "admin"],
 };
 
 export const semaforoDeDias = (dias: number, stock: number, critico: number): SemaforoFEFO => {

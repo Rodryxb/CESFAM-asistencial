@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Upload,
   UserCheck,
   X,
 } from "lucide-react";
@@ -40,6 +41,7 @@ import {
   obtenerDispensacionesAPI,
   obtenerRecetasAPI,
   traspasarBodegaVitrinaAPI,
+  validarArchivoRecetaAPI,
 } from "../services/cesfamApi";
 import {
   CodigoRolRBAC,
@@ -132,6 +134,12 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
 
   // Estado Modal "+ Nueva Receta" (simple y manual)
   const [mostrarModalNuevaReceta, setMostrarModalNuevaReceta] = useState(false);
+  const [validandoArchivo, setValidandoArchivo] = useState(false);
+  const [archivoRecetaNombre, setArchivoRecetaNombre] = useState("");
+  const [archivoRecetaEstado, setArchivoRecetaEstado] = useState<{
+    ok: boolean;
+    mensaje: string;
+  } | null>(null);
   const [nrPacienteRut, setNrPacienteRut] = useState("");
   const [nrPacienteNombre, setNrPacienteNombre] = useState("");
   const [nrMedicoNombre, setNrMedicoNombre] = useState("");
@@ -207,6 +215,30 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
     },
     [medsById]
   );
+
+  const atenderSiguientePaciente = useCallback(() => {
+    const siguiente = recetas.find(
+      (r) =>
+        (r.estado === "VIGENTE" || r.estado === "DISPENSADA_PARCIAL") &&
+        !esRecetaVencida(r)
+    );
+    if (siguiente) {
+      abrirEntrega(siguiente);
+    } else {
+      avisar("No hay recetas pendientes vigentes en la cola de ventanilla.");
+    }
+  }, [recetas, abrirEntrega, avisar]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === "n" && !recetaAtendiendo && !mostrarModalNuevaReceta) {
+        e.preventDefault();
+        atenderSiguientePaciente();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [atenderSiguientePaciente, recetaAtendiendo, mostrarModalNuevaReceta]);
 
   const conteos = useMemo(() => {
     let pendientes = 0;
@@ -352,6 +384,28 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
     if (itemsAEntregar.length === 0) {
       avisar("Indique una cantidad mayor a 0 en al menos un medicamento con stock disponible.");
       return;
+    }
+
+    // Bloqueo estricto de stock disponible y stock en vitrina antes de despachar
+    for (const item of itemsAEntregar) {
+      const stockVit = item.med
+        ? stockVitrinaHabilMed(item.med)
+        : item.detalle.medicamento_stock_vitrina ?? 0;
+      const stockBod = item.med
+        ? stockBodegaHabilMed(item.med)
+        : item.detalle.medicamento_stock_bodega ?? 0;
+      if (stockVit + stockBod <= 0) {
+        avisar(`Sin stock disponible para ${item.detalle.medicamento_nombre}.`);
+        return;
+      }
+      if (stockVit <= 0) {
+        avisar(`Sin stock en Vitrina para ${item.detalle.medicamento_nombre}. Traspase desde Bodega primero.`);
+        return;
+      }
+      if (item.cantidad > stockVit) {
+        avisar(`Stock insuficiente en Vitrina para ${item.detalle.medicamento_nombre} (máx. ${stockVit} u.).`);
+        return;
+      }
     }
 
     if (esRetiroTercero) {
@@ -510,7 +564,7 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
             const stockVit = med ? stockVitrinaHabilMed(med) : d.medicamento_stock_vitrina ?? 0;
             const stockBod = med ? stockBodegaHabilMed(med) : d.medicamento_stock_bodega ?? 0;
             const maxEntregable = Math.min(d.saldo_pendiente, stockVit);
-            const cantActual = cantidadesEntrega[d.id] ?? 0;
+            const cantidad = cantidadesEntrega[d.id] ?? 0;
 
             return (
               <div key={d.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -571,18 +625,43 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       Cantidad a Entregar (Máx. {maxEntregable})
                     </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={maxEntregable}
-                      disabled={maxEntregable === 0}
-                      value={cantActual}
-                      onChange={(ev) => {
-                        const val = Math.max(0, Math.min(maxEntregable, Number(ev.target.value) || 0));
-                        setCantidadesEntrega((prev) => ({ ...prev, [d.id]: val }));
-                      }}
-                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 disabled:bg-slate-100"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cantidad <= 0}
+                        onClick={() =>
+                          setCantidadesEntrega((prev) => ({ ...prev, [d.id]: Math.max(0, cantidad - 1) }))
+                        }
+                        className="px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-sm font-black text-slate-800 disabled:opacity-40"
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        max={maxEntregable}
+                        disabled={maxEntregable === 0}
+                        value={cantidad}
+                        onChange={(ev) => {
+                          const val = Math.max(0, Math.min(maxEntregable, Number(ev.target.value) || 0));
+                          setCantidadesEntrega((prev) => ({ ...prev, [d.id]: val }));
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-center text-sm font-bold text-slate-900 disabled:bg-slate-100"
+                      />
+                      <button
+                        type="button"
+                        disabled={stockVit <= 0 || cantidad >= stockVit}
+                        onClick={() =>
+                          setCantidadesEntrega((prev) => ({
+                            ...prev,
+                            [d.id]: Math.min(maxEntregable, cantidad + 1),
+                          }))
+                        }
+                        className="px-3 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-sm font-black text-slate-800 disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -768,6 +847,18 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
             title="Actualizar"
           >
             <RefreshCw className={`w-4 h-4 ${cargando ? "animate-spin" : ""}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={atenderSiguientePaciente}
+            title="Atender siguiente paciente pendiente (Alt+N)"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold"
+          >
+            <span>Siguiente</span>
+            <kbd className="rounded bg-white px-1.5 py-0.5 text-[10px] font-black border border-emerald-200">
+              Alt+N
+            </kbd>
           </button>
 
           <button
@@ -1237,6 +1328,57 @@ export const Dispensacion: React.FC<DispensacionProps> = ({
                   <Plus className="w-3.5 h-3.5" />
                   Agregar Otro Medicamento
                 </button>
+              </div>
+
+              {/* Adjuntar y validar archivo de receta digitalizada (RNF Seguridad: Magic Bytes + <= 5MB) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                  <Upload className="w-4 h-4 text-red-700" />
+                  Adjuntar Receta Digitalizada (Opcional · PDF / JPG / PNG · Máx. 5 MB)
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) {
+                      setArchivoRecetaNombre("");
+                      setArchivoRecetaEstado(null);
+                      return;
+                    }
+                    setArchivoRecetaNombre(file.name);
+                    setValidandoArchivo(true);
+                    try {
+                      const res = await validarArchivoRecetaAPI(file);
+                      setArchivoRecetaEstado({
+                        ok: true,
+                        mensaje: `✓ Archivo validado (${res.mime_type_verificado || file.type} · ${Math.round(file.size / 1024)} KB · Magic Bytes OK)`,
+                      });
+                    } catch (err: unknown) {
+                      setArchivoRecetaEstado({
+                        ok: false,
+                        mensaje: err instanceof Error ? err.message : "Archivo rechazado por validación de seguridad.",
+                      });
+                    } finally {
+                      setValidandoArchivo(false);
+                    }
+                  }}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white hover:file:bg-slate-800 cursor-pointer"
+                />
+                {validandoArchivo && (
+                  <p className="text-[11px] font-bold text-slate-600">
+                    Validando extensión, tamaño y firma Magic Bytes en el servidor...
+                  </p>
+                )}
+                {archivoRecetaEstado && (
+                  <p
+                    className={`text-[11px] font-bold ${
+                      archivoRecetaEstado.ok ? "text-emerald-700" : "text-red-700"
+                    }`}
+                  >
+                    {archivoRecetaNombre}: {archivoRecetaEstado.mensaje}
+                  </p>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
